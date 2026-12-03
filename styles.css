@@ -348,6 +348,13 @@ to{opacity:1;transform:translateY(0)}
 .about-mark img{display:block;width:100%;height:100%;object-fit:cover}
 .about-dialog h2{font:800 21px 'Manrope',sans-serif;letter-spacing:.14em;margin:11px 0}
 .about-dialog>p{font-size:11px;color:#aab7ca;line-height:1.7;margin:0}
+.wallpaper-cta{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;padding:13px;border:1px solid rgba(162,208,244,.17);border-radius:12px;background:linear-gradient(120deg,rgba(81,143,181,.11),rgba(216,173,133,.07))}
+.wallpaper-cta[hidden]{display:none}
+.wallpaper-label{font-size:8px;letter-spacing:.15em;color:#b8d9ed}
+.wallpaper-cta p{margin:5px 0 0;color:#92a4ba;font-size:9px;line-height:1.5}
+.wallpaper-action{flex:0 0 auto;padding:9px 11px;border:1px solid rgba(175,219,248,.25);border-radius:8px;background:rgba(147,201,239,.12);color:#eff8ff;font-size:9px;cursor:pointer}
+.wallpaper-action:hover{background:rgba(147,201,239,.21)}
+.wallpaper-action span{margin-left:4px;color:#a5dbfb}
 .about-sources{display:grid;gap:8px;border-top:1px solid rgba(225,239,255,.1);margin-top:21px;padding-top:16px;color:#8695aa;font-size:9px}
 .toast-region{position:fixed;z-index:10;bottom:22px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
 .toast{max-width:min(470px,calc(100vw - 30px));background:rgba(13,24,41,.9);border:1px solid rgba(224,239,255,.19);box-shadow:0 12px 36px rgba(0,0,0,.3);backdrop-filter:blur(16px);border-radius:10px;padding:11px 15px;color:#ebf2fa;font-size:10px;animation:toast-in .24s ease-out both}

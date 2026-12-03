@@ -1,0 +1,445 @@
+package com.arweather.app;
+
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.service.wallpaper.WallpaperService;
+import android.content.SharedPreferences;
+import android.view.SurfaceHolder;
+
+import java.util.Random;
+
+public final class WeatherWallpaperService extends WallpaperService {
+    public static final String PREFERENCES = "ar_weather_wallpaper";
+
+    @Override
+    public Engine onCreateEngine() {
+        return new SceneEngine();
+    }
+
+    private final class SceneEngine extends Engine implements Runnable {
+        private static final long FRAME_DELAY_MS = 42L;
+        private static final int STAR_COUNT = 110;
+        private final float[] BACK_RIDGE = {
+                0f, .62f, .13f, .48f, .27f, .60f, .43f, .42f,
+                .59f, .61f, .76f, .46f, .90f, .59f, 1f, .53f
+        };
+        private final float[] MAIN_RIDGE = {
+                0f, .70f, .12f, .59f, .24f, .45f, .34f, .63f,
+                .52f, .43f, .70f, .65f, .84f, .50f, 1f, .67f
+        };
+        private final float[] FRONT_RIDGE = {
+                0f, .78f, .18f, .68f, .33f, .75f, .51f, .61f,
+                .69f, .74f, .86f, .62f, 1f, .76f
+        };
+
+        private final HandlerThread renderThread = new HandlerThread("ARWeatherWallpaper");
+        private final Handler handler;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path ridgePath = new Path();
+        private final float[] starX = new float[STAR_COUNT];
+        private final float[] starY = new float[STAR_COUNT];
+        private final float[] starSize = new float[STAR_COUNT];
+        private final float[] starPhase = new float[STAR_COUNT];
+        private volatile boolean visible;
+        private volatile boolean destroyed;
+        private double latitude;
+        private double longitude;
+        private double solarAltitude;
+        private double hourAngle;
+        private long lastPreferenceRead;
+        private long lastSolarUpdate;
+        private volatile float pageOffset = .5f;
+
+        SceneEngine() {
+            renderThread.start();
+            handler = new Handler(renderThread.getLooper());
+            Random random = new Random(1796319714334L);
+            for (int i = 0; i < STAR_COUNT; i++) {
+                starX[i] = random.nextFloat();
+                starY[i] = random.nextFloat() * .63f;
+                starSize[i] = .55f + random.nextFloat() * 1.45f;
+                starPhase[i] = random.nextFloat() * (float) (Math.PI * 2.0);
+            }
+            setTouchEventsEnabled(false);
+        }
+
+        @Override
+        public void onVisibilityChanged(boolean isVisible) {
+            super.onVisibilityChanged(isVisible);
+            visible = isVisible;
+            handler.removeCallbacks(this);
+            if (visible) handler.post(this);
+        }
+
+        @Override
+        public void onSurfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+            super.onSurfaceChanged(holder, format, width, height);
+            if (visible) handler.post(this);
+        }
+
+        @Override
+        public void onOffsetsChanged(float xOffset, float yOffset, float xOffsetStep,
+                                     float yOffsetStep, int xPixelOffset, int yPixelOffset) {
+            super.onOffsetsChanged(xOffset, yOffset, xOffsetStep, yOffsetStep, xPixelOffset, yPixelOffset);
+            pageOffset = xOffset;
+            if (visible) handler.post(this);
+        }
+
+        @Override
+        public void onDestroy() {
+            destroyed = true;
+            visible = false;
+            handler.removeCallbacks(this);
+            renderThread.quitSafely();
+            super.onDestroy();
+        }
+
+        @Override
+        public void run() {
+            renderFrame();
+        }
+
+        private void renderFrame() {
+            handler.removeCallbacks(this);
+            if (!visible || destroyed) return;
+            SurfaceHolder holder = getSurfaceHolder();
+            Canvas canvas = null;
+            try {
+                canvas = holder.lockCanvas();
+                if (canvas != null) {
+                    long now = System.currentTimeMillis();
+                    refreshLocation(now);
+                    if (now - lastSolarUpdate >= 1000L) {
+                        updateSolarPosition(now);
+                        lastSolarUpdate = now;
+                    }
+                    drawLandscape(canvas, now);
+                }
+            } catch (RuntimeException ignored) {
+                // The home screen may briefly recreate its wallpaper surface during rotation.
+            } finally {
+                if (canvas != null) {
+                    try {
+                        holder.unlockCanvasAndPost(canvas);
+                    } catch (RuntimeException ignored) {
+                        // A detached surface will be redrawn when Android reports it again.
+                    }
+                }
+            }
+            if (visible && !destroyed) handler.postDelayed(this, FRAME_DELAY_MS);
+        }
+
+        private void refreshLocation(long now) {
+            if (now - lastPreferenceRead < 5000L) return;
+            lastPreferenceRead = now;
+            SharedPreferences preferences = WeatherWallpaperService.this.getSharedPreferences(PREFERENCES, MODE_PRIVATE);
+            try {
+                double nextLatitude = Double.parseDouble(preferences.getString("latitude", ""));
+                double nextLongitude = Double.parseDouble(preferences.getString("longitude", ""));
+                if (nextLatitude >= -90 && nextLatitude <= 90
+                        && nextLongitude >= -180 && nextLongitude <= 180) {
+                    latitude = nextLatitude;
+                    longitude = nextLongitude;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+
+        private void updateSolarPosition(long now) {
+            // Approximate apparent solar position from UTC time and the selected location.
+            double julianDay = now / 86400000.0 + 2440587.5;
+            double days = julianDay - 2451545.0;
+            double meanLongitude = normalizeDegrees(280.460 + .9856474 * days);
+            double meanAnomaly = Math.toRadians(normalizeDegrees(357.528 + .9856003 * days));
+            double eclipticLongitude = Math.toRadians(meanLongitude
+                    + 1.915 * Math.sin(meanAnomaly) + .020 * Math.sin(2.0 * meanAnomaly));
+            double obliquity = Math.toRadians(23.439 - .0000004 * days);
+            double rightAscension = Math.atan2(Math.cos(obliquity) * Math.sin(eclipticLongitude),
+                    Math.cos(eclipticLongitude));
+            double declination = Math.asin(Math.sin(obliquity) * Math.sin(eclipticLongitude));
+            double siderealDegrees = normalizeDegrees(280.46061837 + 360.98564736629 * days);
+            hourAngle = normalizeRadians(Math.toRadians(siderealDegrees + longitude) - rightAscension);
+            double latitudeRadians = Math.toRadians(latitude);
+            solarAltitude = Math.asin(
+                    Math.sin(latitudeRadians) * Math.sin(declination)
+                            + Math.cos(latitudeRadians) * Math.cos(declination) * Math.cos(hourAngle));
+            solarAltitude = Math.toDegrees(solarAltitude);
+        }
+
+        private void drawLandscape(Canvas canvas, long now) {
+            float width = canvas.getWidth();
+            float height = canvas.getHeight();
+            if (width <= 0 || height <= 0) return;
+
+            float altitude = (float) solarAltitude;
+            float daylight = smoothstep(-8f, 7f, altitude);
+            float night = 1f - daylight;
+            float horizon = height * .685f;
+            float driftX = (pageOffset - .5f) * width * .045f;
+            float sunX = width * (.5f + .465f * (float) Math.sin(hourAngle)) - driftX;
+            float sunY = horizon - altitude * height * .0074f;
+            float moonX = width * (.5f - .43f * (float) Math.sin(hourAngle)) - driftX;
+            float moonElevation = clamp(-altitude * .72f + 8f, 8f, 72f);
+            float moonY = horizon - moonElevation * height * .0065f;
+
+            int top = blendColor(Color.rgb(7, 17, 35), Color.rgb(69, 139, 194), daylight);
+            int middle = blendColor(Color.rgb(25, 43, 69), Color.rgb(137, 189, 215), daylight);
+            int lowerSky = blendColor(Color.rgb(69, 70, 94), Color.rgb(225, 210, 178), daylight);
+            int distant = blendColor(Color.rgb(83, 76, 98), Color.rgb(237, 221, 192), daylight);
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new LinearGradient(0f, 0f, 0f, height,
+                    new int[] { top, middle, lowerSky, distant },
+                    new float[] { 0f, .48f, .72f, 1f }, Shader.TileMode.CLAMP));
+            canvas.drawRect(0f, 0f, width, height, paint);
+            paint.setShader(null);
+
+            drawTwilight(canvas, width, height, sunX, horizon, altitude);
+            drawStars(canvas, width, height, now, night);
+            if (altitude > -7f) drawSun(canvas, sunX, sunY, width, height, altitude);
+            if (altitude < -2f) drawMoon(canvas, moonX, moonY, width, height, night);
+            drawClouds(canvas, width, height, now, daylight, night, driftX);
+            drawMountains(canvas, width, height, daylight, night);
+            drawLake(canvas, width, height, sunX, moonX, daylight, night, now);
+            drawForeground(canvas, width, height, daylight, night, driftX);
+        }
+
+        private void drawTwilight(Canvas canvas, float width, float height, float sunX,
+                                  float horizon, float altitude) {
+            float glow = 1f - smoothstep(1f, 19f, Math.abs(altitude));
+            if (glow <= .01f) return;
+            int color = Color.argb((int) (105f * glow), 255, 164, 126);
+            paint.setShader(new RadialGradient(sunX, horizon, Math.max(width, height) * .55f,
+                    color, Color.TRANSPARENT, Shader.TileMode.CLAMP));
+            canvas.drawRect(0f, 0f, width, height, paint);
+            paint.setShader(null);
+        }
+
+        private void drawStars(Canvas canvas, float width, float height, long now, float night) {
+            if (night < .02f) return;
+            paint.setShader(null);
+            for (int i = 0; i < STAR_COUNT; i++) {
+                float twinkle = .56f + .44f * (float) Math.sin(now * .0012f + starPhase[i]);
+                int alpha = (int) (205f * night * twinkle);
+                paint.setColor(Color.argb(alpha, 223, 238, 255));
+                canvas.drawCircle(starX[i] * width, starY[i] * height, starSize[i], paint);
+            }
+        }
+
+        private void drawSun(Canvas canvas, float x, float y, float width, float height,
+                             float altitude) {
+            float radius = Math.min(width, height) * .045f;
+            float visibility = 1f - smoothstep(1f, 8f, -altitude);
+            int glow = Color.argb((int) (70f * visibility), 255, 198, 134);
+            paint.setShader(new RadialGradient(x, y, radius * 4.2f,
+                    new int[] { glow, Color.argb(20, 255, 202, 144), Color.TRANSPARENT },
+                    new float[] { 0f, .36f, 1f }, Shader.TileMode.CLAMP));
+            canvas.drawCircle(x, y, radius * 4.2f, paint);
+            paint.setShader(null);
+            paint.setColor(Color.argb((int) (245f * visibility), 255, 221, 166));
+            canvas.drawCircle(x, y, radius, paint);
+            paint.setColor(Color.argb((int) (255f * visibility), 255, 239, 204));
+            canvas.drawCircle(x - radius * .13f, y - radius * .15f, radius * .68f, paint);
+        }
+
+        private void drawMoon(Canvas canvas, float x, float y, float width, float height, float night) {
+            float radius = Math.min(width, height) * .028f;
+            paint.setShader(new RadialGradient(x, y, radius * 3.2f,
+                    new int[] { Color.argb((int) (62f * night), 179, 211, 255), Color.TRANSPARENT },
+                    new float[] { 0f, 1f }, Shader.TileMode.CLAMP));
+            canvas.drawCircle(x, y, radius * 3.2f, paint);
+            paint.setShader(null);
+            paint.setColor(Color.argb((int) (225f * night), 217, 230, 242));
+            canvas.drawCircle(x, y, radius, paint);
+            paint.setColor(Color.argb((int) (75f * night), 163, 184, 208));
+            canvas.drawCircle(x - radius * .30f, y - radius * .24f, radius * .13f, paint);
+            canvas.drawCircle(x + radius * .28f, y + radius * .22f, radius * .10f, paint);
+        }
+
+        private void drawClouds(Canvas canvas, float width, float height, long now,
+                                float daylight, float night, float driftX) {
+            float scale = Math.min(width, height);
+            float drift = (now % 180000L) / 180000f * width * .72f;
+            int cloudDay = blendColor(Color.rgb(99, 121, 151), Color.rgb(246, 249, 247), daylight);
+            int cloudColor = blendColor(cloudDay, Color.rgb(112, 133, 160), night * .72f);
+            float[] positions = { .04f, .28f, .55f, .80f, .94f };
+            float[] levels = { .20f, .30f, .13f, .26f, .39f };
+            float[] sizes = { .13f, .095f, .11f, .16f, .085f };
+            for (int i = 0; i < positions.length; i++) {
+                float direction = i % 2 == 0 ? 1f : -.66f;
+                float cloudWidth = scale * sizes[i] * 2.1f;
+                float travel = (positions[i] * width + direction * drift - driftX) % (width + cloudWidth);
+                if (travel < -cloudWidth) travel += width + cloudWidth;
+                if (travel > width) travel -= width + cloudWidth;
+                float x = travel;
+                float y = height * levels[i];
+                float puff = scale * sizes[i];
+                int alpha = (int) ((35f + (i % 3) * 10f) * (.58f + daylight * .42f));
+                drawCloud(canvas, x, y, puff, cloudColor, alpha);
+            }
+        }
+
+        private void drawCloud(Canvas canvas, float x, float y, float size, int color, int alpha) {
+            paint.setShader(null);
+            paint.setColor(Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color)));
+            canvas.drawOval(x, y + size * .24f, x + size * 2.15f, y + size * .84f, paint);
+            canvas.drawCircle(x + size * .54f, y + size * .38f, size * .43f, paint);
+            canvas.drawCircle(x + size * 1.02f, y + size * .20f, size * .58f, paint);
+            canvas.drawCircle(x + size * 1.55f, y + size * .40f, size * .40f, paint);
+        }
+
+        private void drawMountains(Canvas canvas, float width, float height, float daylight, float night) {
+            int back = blendColor(Color.rgb(38, 57, 83), Color.rgb(111, 140, 151), daylight);
+            int main = blendColor(Color.rgb(29, 46, 70), Color.rgb(74, 104, 104), daylight);
+            int front = blendColor(Color.rgb(22, 39, 56), Color.rgb(47, 80, 73), daylight);
+            back = blendColor(back, Color.rgb(27, 38, 62), night * .28f);
+            main = blendColor(main, Color.rgb(17, 31, 48), night * .25f);
+            drawRidge(canvas, width, height, BACK_RIDGE, back);
+            drawRidge(canvas, width, height, MAIN_RIDGE, main);
+            drawSnowcap(canvas, width, height, .24f, .45f, .34f, daylight);
+            drawSnowcap(canvas, width, height, .52f, .43f, .62f, daylight);
+            drawSnowcap(canvas, width, height, .84f, .50f, .94f, daylight);
+            drawRidge(canvas, width, height, FRONT_RIDGE, front);
+        }
+
+        private void drawRidge(Canvas canvas, float width, float height, float[] points, int color) {
+            ridgePath.reset();
+            ridgePath.moveTo(0f, height * .82f);
+            for (int i = 0; i < points.length; i += 2) {
+                ridgePath.lineTo(points[i] * width, points[i + 1] * height);
+            }
+            ridgePath.lineTo(width, height * .82f);
+            ridgePath.close();
+            paint.setShader(null);
+            paint.setColor(color);
+            canvas.drawPath(ridgePath, paint);
+        }
+
+        private void drawSnowcap(Canvas canvas, float width, float height,
+                                float left, float peak, float right, float daylight) {
+            int alpha = (int) (105f + daylight * 105f);
+            paint.setColor(Color.argb(alpha, 220, 232, 233));
+            ridgePath.reset();
+            ridgePath.moveTo(width * left, height * .55f);
+            ridgePath.lineTo(width * peak, height * (peak < .30f ? .45f : .43f));
+            ridgePath.lineTo(width * right, height * .57f);
+            ridgePath.lineTo(width * (peak + (right - peak) * .17f), height * .54f);
+            ridgePath.lineTo(width * peak, height * (peak < .30f ? .49f : .48f));
+            ridgePath.lineTo(width * (left + (peak - left) * .45f), height * .56f);
+            ridgePath.close();
+            canvas.drawPath(ridgePath, paint);
+        }
+
+        private void drawLake(Canvas canvas, float width, float height,
+                              float sunX, float moonX, float daylight, float night, long now) {
+            float lakeTop = height * .69f;
+            int waterTop = blendColor(Color.rgb(38, 59, 82), Color.rgb(161, 187, 184), daylight);
+            int waterBottom = blendColor(Color.rgb(12, 27, 47), Color.rgb(36, 83, 91), daylight);
+            paint.setShader(new LinearGradient(0f, lakeTop, 0f, height,
+                    waterTop, waterBottom, Shader.TileMode.CLAMP));
+            canvas.drawRect(0f, lakeTop, width, height, paint);
+            paint.setShader(null);
+
+            float reflectionX = daylight > .34f ? sunX : moonX;
+            float reflection = Math.max(.13f, daylight * .46f + night * .18f);
+            paint.setShader(new RadialGradient(reflectionX, lakeTop + height * .04f,
+                    width * .34f, Color.argb((int) (55f * reflection), 250, 216, 169),
+                    Color.TRANSPARENT, Shader.TileMode.CLAMP));
+            canvas.drawRect(0f, lakeTop, width, height * .92f, paint);
+            paint.setShader(null);
+
+            for (int i = 0; i < 22; i++) {
+                float band = (i + 1f) / 23f;
+                float y = lakeTop + band * height * .25f;
+                float shimmer = .5f + .5f * (float) Math.sin(now * .0011f + i * 1.73f);
+                float lineWidth = width * (.018f + (i % 6) * .009f) * (.7f + shimmer * .3f);
+                float center = reflectionX + (float) Math.sin(i * 2.13f + now * .00025f) * width * .045f;
+                paint.setColor(Color.argb((int) ((10f + 25f * shimmer) * reflection),
+                        224, 237, 226));
+                paint.setStrokeWidth(Math.max(1f, height * .0007f));
+                canvas.drawLine(center - lineWidth, y, center + lineWidth, y, paint);
+            }
+        }
+
+        private void drawForeground(Canvas canvas, float width, float height, float daylight,
+                                   float night, float driftX) {
+            int bank = blendColor(Color.rgb(12, 29, 37), Color.rgb(37, 76, 57), daylight);
+            paint.setColor(blendColor(bank, Color.rgb(10, 22, 33), night * .25f));
+            ridgePath.reset();
+            ridgePath.moveTo(0f, height * .88f);
+            ridgePath.lineTo(width * .16f, height * .83f);
+            ridgePath.lineTo(width * .31f, height * .87f);
+            ridgePath.lineTo(width * .49f, height * .82f);
+            ridgePath.lineTo(width * .68f, height * .88f);
+            ridgePath.lineTo(width * .83f, height * .84f);
+            ridgePath.lineTo(width, height * .88f);
+            ridgePath.lineTo(width, height);
+            ridgePath.lineTo(0f, height);
+            ridgePath.close();
+            canvas.drawPath(ridgePath, paint);
+
+            int pine = blendColor(Color.rgb(9, 24, 35), Color.rgb(20, 51, 42), daylight);
+            float[] treePositions = { .015f, .08f, .15f, .88f, .95f, .995f };
+            float[] treeSizes = { .070f, .045f, .058f, .052f, .074f, .048f };
+            for (int i = 0; i < treePositions.length; i++) {
+                float x = treePositions[i] * width - driftX * (i % 2 == 0 ? .15f : -.15f);
+                float size = height * treeSizes[i];
+                drawPine(canvas, x, height * (.925f + (i % 2) * .012f), size, pine);
+            }
+
+            int foreground = blendColor(Color.rgb(8, 22, 29), Color.rgb(24, 55, 38), daylight);
+            paint.setColor(foreground);
+            canvas.drawRect(0f, height * .965f, width, height, paint);
+        }
+
+        private void drawPine(Canvas canvas, float x, float baseY, float size, int color) {
+            paint.setColor(color);
+            for (int tier = 0; tier < 3; tier++) {
+                float top = baseY - size * (1f - tier * .25f);
+                float half = size * (.22f + tier * .035f);
+                ridgePath.reset();
+                ridgePath.moveTo(x, top);
+                ridgePath.lineTo(x - half, baseY - size * (tier * .22f));
+                ridgePath.lineTo(x + half, baseY - size * (tier * .22f));
+                ridgePath.close();
+                canvas.drawPath(ridgePath, paint);
+            }
+            canvas.drawRect(x - size * .035f, baseY - size * .20f, x + size * .035f, baseY, paint);
+        }
+
+        private float smoothstep(float edge0, float edge1, float value) {
+            float t = clamp((value - edge0) / (edge1 - edge0), 0f, 1f);
+            return t * t * (3f - 2f * t);
+        }
+
+        private float clamp(float value, float min, float max) {
+            return Math.max(min, Math.min(max, value));
+        }
+
+        private int blendColor(int from, int to, float amount) {
+            float t = clamp(amount, 0f, 1f);
+            return Color.rgb(
+                    Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t),
+                    Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t),
+                    Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t));
+        }
+
+        private double normalizeDegrees(double value) {
+            value %= 360.0;
+            return value < 0.0 ? value + 360.0 : value;
+        }
+
+        private double normalizeRadians(double value) {
+            while (value > Math.PI) value -= Math.PI * 2.0;
+            while (value < -Math.PI) value += Math.PI * 2.0;
+            return value;
+        }
+    }
+}

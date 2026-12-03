@@ -2,13 +2,18 @@ package com.arweather.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.WallpaperManager;
+import android.content.ComponentName;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.Toast;
 
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewClientCompat;
@@ -30,6 +35,7 @@ public final class MainActivity extends Activity {
                 .build();
 
         webView = new WebView(this);
+        webView.addJavascriptInterface(new WallpaperBridge(), "ArWeatherWallpaper");
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -58,6 +64,34 @@ public final class MainActivity extends Activity {
             webView.loadUrl(START_URL);
         } else {
             webView.restoreState(savedInstanceState);
+        }
+    }
+
+    private final class WallpaperBridge {
+        @JavascriptInterface
+        public void updateLocation(double latitude, double longitude, String timezone) {
+            if (Double.isNaN(latitude) || Double.isInfinite(latitude)
+                    || Double.isNaN(longitude) || Double.isInfinite(longitude)
+                    || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return;
+            getSharedPreferences(WeatherWallpaperService.PREFERENCES, MODE_PRIVATE).edit()
+                    .putString("latitude", Double.toString(latitude))
+                    .putString("longitude", Double.toString(longitude))
+                    .putString("timezone", timezone == null ? "" : timezone)
+                    .apply();
+        }
+
+        @JavascriptInterface
+        public void openLiveWallpaper() {
+            runOnUiThread(() -> {
+                Intent intent = new Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER);
+                intent.putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                        new ComponentName(MainActivity.this, WeatherWallpaperService.class));
+                try {
+                    startActivity(intent);
+                } catch (RuntimeException error) {
+                    Toast.makeText(MainActivity.this, "Live wallpaper preview is not available on this device.", Toast.LENGTH_LONG).show();
+                }
+            });
         }
     }
 

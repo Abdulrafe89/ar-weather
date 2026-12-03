@@ -16,6 +16,10 @@ Then open `http://localhost:8080` on the device or browser. Search works without
 
 In Termux, run `cd /storage/emulated/0/Download/ar-weather && python3 -m http.server 8080 --bind 127.0.0.1`. Open `http://localhost:8080` in Chrome, then choose **More → Install app** (or **Install and create shortcut**) to add AR WEATHER to the launcher. This installs the PWA; it does not export a standalone `.apk` file.
 
+## Android live wallpaper
+
+In the Android APK, first share your location or search for a city in AR WEATHER. Open the **AR** menu, choose **Set wallpaper**, and confirm the Android preview. The mountain lake scene animates on the home screen; its sun, dusk colors, moon, and stars follow the saved location and current time. Choose the home screen or lock screen in Android's preview if your device offers both.
+
 ## Live data and offline behavior
 
 The application does not seed sample weather. Until a live response arrives, it shows a location prompt. It stores the latest successful weather, air-quality and alert responses in local browser storage for offline viewing. The service worker caches the app shell; forecast API requests remain live and refresh every 15 minutes while the page is visible, with a refresh when the app returns after a longer pause.

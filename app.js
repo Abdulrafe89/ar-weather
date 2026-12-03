@@ -83,6 +83,15 @@
     const cache = { location: state.location, weather: state.weather, air: state.air, alerts: state.alerts, unit: state.unit, updatedAt: state.updatedAt };
     if (cache.alerts?.status === 'loading') cache.alerts = null;
     try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch (_) { toast('Offline storage is full. Weather will still work while online.', 'error'); }
+    syncWallpaperLocation();
+  }
+  function syncWallpaperLocation() {
+    const bridge = window.ArWeatherWallpaper;
+    if (!bridge || !state.location) return;
+    const latitude = numberOrNull(state.location.latitude), longitude = numberOrNull(state.location.longitude);
+    if (latitude === null || longitude === null) return;
+    const timezone = state.weather?.timezone || state.location.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    try { bridge.updateLocation(latitude, longitude, timezone); } catch (_) {}
   }
   function toast(message, kind = '') {
     const el = document.createElement('div');
@@ -617,6 +626,18 @@
     window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
   }
   function openAbout() { $('#aboutDialog').showModal(); }
+  function openLiveWallpaper() {
+    const bridge = window.ArWeatherWallpaper;
+    if (!bridge) { toast('Live wallpaper is available in the installed Android app.'); return; }
+    if (!state.location || numberOrNull(state.location.latitude) === null || numberOrNull(state.location.longitude) === null) {
+      toast('Share your location or search a city first; the wallpaper uses it for sunrise and sunset.');
+      locate();
+      return;
+    }
+    syncWallpaperLocation();
+    try { bridge.openLiveWallpaper(); }
+    catch (_) { toast('Could not open the Android wallpaper preview. Try again.', 'error'); }
+  }
   function toggleUnits() {
     const oldUnit = state.unit;
     state.unit = state.unit === 'celsius' ? 'fahrenheit' : 'celsius';
@@ -685,6 +706,9 @@
     $('#dialogLocate').addEventListener('click', () => { $('#searchDialog').close(); locate(); });
     $('#unitBtn').addEventListener('click', toggleUnits);
     $('#aboutBtn').addEventListener('click', openAbout);
+    const wallpaperPanel = $('#wallpaperPanel');
+    if (wallpaperPanel && window.ArWeatherWallpaper) wallpaperPanel.hidden = false;
+    $('#wallpaperBtn').addEventListener('click', openLiveWallpaper);
     $('#refreshBtn').addEventListener('click', () => state.location ? loadWeather(state.location) : locate());
     $('#citySearch').addEventListener('input', event => {
       clearTimeout(state.searchTimer);
