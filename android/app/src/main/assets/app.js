@@ -3,6 +3,9 @@
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const LAUNCH_STARTED_AT = performance.now();
+  const RADAR_METADATA_URL = 'https://api.rainviewer.com/public/weather-maps.json';
+  const RADAR_TILE_COLOR = 2; // RainViewer Universal Blue; public feed needs no API key.
   const CACHE_KEY = 'ar-weather-cache-v1';
   const PREF_KEY = 'ar-weather-prefs-v1';
   const CURRENT_FIELDS = 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,uv_index';
@@ -48,6 +51,16 @@
   document.body.classList.toggle('unit-celsius', state.unit === 'celsius');
   document.body.classList.toggle('unit-fahrenheit', state.unit === 'fahrenheit');
 
+  function dismissLaunchScreen() {
+    const splash = $('#launchScreen');
+    if (!splash || splash.dataset.dismissScheduled === 'true') return;
+    splash.dataset.dismissScheduled = 'true';
+    const minDuration = 1100;
+    window.setTimeout(() => {
+      splash.classList.add('is-leaving');
+      window.setTimeout(() => splash.remove(), 700);
+    }, Math.max(0, minDuration - (performance.now() - LAUNCH_STARTED_AT)));
+  }
   function safeText(value) {
     return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   }
@@ -654,6 +667,7 @@
       if (!document.hidden && state.location && navigator.onLine) loadWeather(state.location, { silent: true });
     }, 15 * 60 * 1000);
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => {});
+    dismissLaunchScreen();
   }
   function startClock() { state.clockTimer = setInterval(updateClock, 30000); }
   function setupEvents() {
@@ -1023,7 +1037,7 @@
         const base = imageFor(baseUrl);
         if (base.ready) { ctx.drawImage(base.img, px, py, tilePx, tilePx); tilesReady++; }
         if (currentFrame && state.radarHost) {
-          const radarUrl = `${state.radarHost}${currentFrame.path}/256/${z}/${wrappedX}/${y}/2/1_0.png`;
+          const radarUrl = state.radarHost + currentFrame.path + '/256/' + z + '/' + wrappedX + '/' + y + '/' + RADAR_TILE_COLOR + '/1_0.png';
           const radar = imageFor(radarUrl);
           if (radar.ready) { ctx.drawImage(radar.img, px, py, tilePx, tilePx); tilesReady++; }
         }
@@ -1073,22 +1087,32 @@
     $('#radarStatus').textContent = 'Fetching recent radar…';
     $('#radarRefresh').classList.add('spinning');
     try {
-      const data = await fetchJSON('https://api.rainviewer.com/public/weather-maps.json', { timeout: 12000, cache: 'no-cache' });
-      state.radarHost = data.host || '';
-      state.radarFrames = data.radar?.past || [];
+      // RainViewer's public Weather Maps endpoint requires no API key.
+      const data = await fetchJSON(RADAR_METADATA_URL, { timeout: 12000, cache: 'no-cache' });
+      const host = new URL(String(data.host || ''));
+      if (host.protocol !== 'https:' || !(host.hostname === 'rainviewer.com' || host.hostname.endsWith('.rainviewer.com'))) {
+        throw new Error('Unexpected radar host');
+      }
+      const frames = (Array.isArray(data.radar?.past) ? data.radar.past : [])
+        .filter(frame => frame && Number.isFinite(Number(frame.time)) && typeof frame.path === 'string' && frame.path.startsWith('/v2/radar/') && frame.path.length > 10 && !frame.path.slice(10).includes('/'))
+        .sort((a, b) => Number(a.time) - Number(b.time));
+      state.radarHost = host.origin;
+      state.radarFrames = frames;
       state.radarFetchTime = Date.now();
-      state.radarIndex = Math.max(0, state.radarFrames.length - 1);
+      state.radarIndex = frames.length - 1;
       const range = $('#radarRange');
-      range.min = '0'; range.max = String(Math.max(0, state.radarFrames.length - 1)); range.value = String(state.radarIndex);
-      $('#radarStatus').textContent = state.radarFrames.length ? `${state.radarFrames.length} recent radar frames` : 'No recent frames available';
+      range.min = '0';
+      range.max = String(Math.max(0, frames.length - 1));
+      range.value = String(Math.max(0, state.radarIndex));
+      $('#radarStatus').textContent = frames.length ? frames.length + ' recent radar frames' : 'No recent frames available';
       drawTimeline();
       drawMap();
-      if (!state.radarFrames.length) $('#radarLoading').hidden = true;
+      if (!frames.length) $('#radarLoading').hidden = true;
     } catch (_) {
       state.radarFetchTime = Date.now();
       $('#radarStatus').textContent = 'Radar service unavailable';
       $('#radarLoading').hidden = true;
-      toast('Recent radar data could not be reached.', 'error');
+      toast('Recent radar data could not be reached. The public feed does not need a key.', 'error');
     } finally { $('#radarRefresh').classList.remove('spinning'); }
   }
   function drawTimeline() {

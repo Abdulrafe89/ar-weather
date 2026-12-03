@@ -18,10 +18,8 @@ a{color:inherit;text-decoration:none}
 .app-shell{position:relative;z-index:1;width:min(1320px,calc(100% - 72px));margin:0 auto;padding:0 0 44px}
 .topbar{height:83px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(231,241,255,.1)}
 .brand{display:inline-flex;align-items:center;gap:12px;min-width:230px}
-.brand-mark{position:relative;width:31px;height:31px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:linear-gradient(145deg,rgba(153,217,255,.24),rgba(172,158,255,.1));border:1px solid rgba(210,235,255,.36);box-shadow:0 0 24px rgba(131,199,255,.22),inset 0 0 11px rgba(255,255,255,.12)}
-.brand-mark:before{content:"";position:absolute;width:11px;height:11px;left:6px;top:5px;border-radius:50%;background:#f9e0ad;box-shadow:0 0 13px rgba(255,210,144,.8)}
-.brand-mark i{position:absolute;width:19px;height:9px;right:3px;bottom:5px;border-radius:9px 9px 7px 7px;background:rgba(180,224,255,.95);box-shadow:-4px -4px 0 -1px #d1eaff}
-.brand-mark b{position:absolute;width:9px;height:5px;right:2px;bottom:3px;border-radius:8px;background:#b2d6f2}
+.brand-mark{position:relative;width:31px;height:31px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;border-radius:9px;overflow:hidden;box-shadow:0 0 22px rgba(110,198,246,.23)}
+.brand-mark img{display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}
 .brand-name{font:700 13px/1 'Manrope',sans-serif;letter-spacing:.22em;color:#c8d2e5}
 .brand-name strong{font-weight:800;color:#fff}
 .header-center{display:flex;justify-content:center;flex:1}
@@ -346,8 +344,8 @@ to{opacity:1;transform:translateY(0)}
 .dialog-foot button span{margin-left:4px}
 .about-dialog{width:min(410px,calc(100% - 28px));border-radius:17px;padding:28px}
 .about-close{position:absolute;top:16px;right:16px}
-.about-mark{width:45px;height:45px;display:grid;place-items:center;border-radius:14px;background:rgba(177,215,249,.08);margin-bottom:22px}
-.about-mark .brand-mark{transform:scale(1.12)}
+.about-mark{width:54px;height:54px;display:grid;place-items:center;border-radius:16px;background:rgba(177,215,249,.08);box-shadow:0 0 28px rgba(110,198,246,.14);overflow:hidden;margin-bottom:22px}
+.about-mark img{display:block;width:100%;height:100%;object-fit:cover}
 .about-dialog h2{font:800 21px 'Manrope',sans-serif;letter-spacing:.14em;margin:11px 0}
 .about-dialog>p{font-size:11px;color:#aab7ca;line-height:1.7;margin:0}
 .about-sources{display:grid;gap:8px;border-top:1px solid rgba(225,239,255,.1);margin-top:21px;padding-top:16px;color:#8695aa;font-size:9px}
@@ -577,3 +575,28 @@ to{opacity:1;transform:translateY(0)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
 
+
+
+/* Shared AR WEATHER launch and brand mark */
+.launch-screen{position:fixed;z-index:1000;inset:0;display:grid;place-items:center;min-height:100vh;min-height:100dvh;overflow:hidden;background:radial-gradient(ellipse at 50% 42%,rgba(42,84,126,.35),transparent 42%),radial-gradient(ellipse at 50% 100%,rgba(39,73,112,.18),transparent 45%),#07111f;opacity:1;visibility:visible;transition:opacity .68s ease,visibility .68s ease;animation:launch-failsafe 0s linear 5s forwards}
+.launch-screen:before,.launch-screen:after{content:"";position:absolute;pointer-events:none;border-radius:50%;border:1px solid rgba(132,203,244,.08)}
+.launch-screen:before{width:min(118vw,720px);aspect-ratio:1}
+.launch-screen:after{width:min(83vw,500px);aspect-ratio:1;border-color:rgba(132,203,244,.06)}
+.launch-screen.is-leaving{opacity:0;visibility:hidden;pointer-events:none}
+.launch-content{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;text-align:center;transform:translateY(-2vh)}
+.launch-emblem{position:relative;width:104px;height:104px;display:grid;place-items:center;margin-bottom:26px;filter:drop-shadow(0 12px 28px rgba(84,178,235,.2))}
+.launch-emblem:before{content:"";position:absolute;inset:-12px;border:1px solid rgba(128,205,249,.24);border-top-color:#b5e9ff;border-radius:50%;animation:launch-orbit 5.5s linear infinite}
+.launch-emblem:after{content:"";position:absolute;inset:-28px;border-radius:50%;background:radial-gradient(circle,rgba(89,184,243,.16),transparent 68%);animation:launch-glow 2.4s ease-in-out infinite}
+.launch-emblem img{position:relative;z-index:1;width:86px;height:86px;border-radius:23px;animation:launch-float 2.7s ease-in-out infinite}
+.launch-orbit{position:absolute;inset:-20px;border:1px solid rgba(168,217,255,.09);border-right-color:rgba(168,217,255,.62);border-radius:50%;animation:launch-orbit 8s linear infinite reverse}
+.launch-wordmark{font:700 14px/1 'Manrope',sans-serif;letter-spacing:.27em;color:#c5d6e8}
+.launch-wordmark strong{font-weight:800;color:#fff}
+.launch-tagline{margin-top:12px;color:#8fa6bf;font-size:8px;font-weight:700;letter-spacing:.3em}
+.launch-progress{position:relative;width:74px;height:2px;margin-top:31px;overflow:hidden;border-radius:4px;background:rgba(180,213,241,.14)}
+.launch-progress i{position:absolute;inset:0 auto 0 -45%;width:42%;border-radius:inherit;background:linear-gradient(90deg,transparent,#b3e9ff,transparent);animation:launch-progress 1.25s ease-in-out infinite}
+@keyframes launch-orbit{to{transform:rotate(360deg)}}
+@keyframes launch-glow{50%{transform:scale(1.12);opacity:.58}}
+@keyframes launch-float{50%{transform:translateY(-4px) scale(1.025)}}
+@keyframes launch-progress{to{transform:translateX(350%)}}
+@keyframes launch-failsafe{to{opacity:0;visibility:hidden;pointer-events:none}}
+@media(prefers-reduced-motion:reduce){.launch-emblem:before,.launch-emblem:after,.launch-emblem img,.launch-orbit,.launch-progress i{animation:none}.launch-progress i{left:0;width:100%;opacity:.55}.launch-screen{transition-duration:.2s}}

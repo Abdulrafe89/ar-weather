@@ -1,0 +1,7 @@
+<resources>
+    <style name="AppTheme" parent="@style/AppThemeBase">
+        <item name="android:windowSplashScreenBackground">#07111F</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher</item>
+        <item name="android:postSplashScreenTheme">@style/AppThemeBase</item>
+    </style>
+</resources>

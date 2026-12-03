@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'ar-weather-shell-v1';
+const SHELL_CACHE = 'ar-weather-shell-v3';
 const SHELL_FILES = ['./index.html', './styles.css', './app.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {
