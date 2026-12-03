@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1=".12" y1="0" x2=".94" y2="1"><stop stop-color="#274669"/><stop offset="1" stop-color="#121b31"/></linearGradient>
+    <radialGradient id="sun" cx=".36" cy=".3" r=".8"><stop stop-color="#fff7d8"/><stop offset=".5" stop-color="#ffdb9a"/><stop offset="1" stop-color="#ef9d70"/></radialGradient>
+    <linearGradient id="cloud" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f0f7ff"/><stop offset="1" stop-color="#9fc4e3"/></linearGradient>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="9"/></filter>
+  </defs>
+  <rect width="128" height="128" rx="32" fill="url(#bg)"/>
+  <circle cx="75" cy="49" r="36" fill="#ffd99b" opacity=".26" filter="url(#glow)"/>
+  <circle cx="75" cy="49" r="24" fill="url(#sun)"/>
+  <path d="M36 87a17 17 0 0 1 17-17c4 0 8 1 11 4a25 25 0 0 1 46 11 16 16 0 0 1-1 32H39a15 15 0 0 1-3-30Z" fill="url(#cloud)"/>
+  <path d="M36 87a17 17 0 0 1 17-17c4 0 8 1 11 4a25 25 0 0 1 46 11" fill="none" stroke="#fff" stroke-opacity=".72" stroke-width="2"/>
+</svg>

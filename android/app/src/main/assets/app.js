@@ -1,0 +1,1124 @@
+(() => {
+  'use strict';
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const CACHE_KEY = 'ar-weather-cache-v1';
+  const PREF_KEY = 'ar-weather-prefs-v1';
+  const CURRENT_FIELDS = 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,uv_index';
+  const HOURLY_FIELDS = 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,visibility,uv_index';
+  const DAILY_FIELDS = 'weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant';
+  const isLowMemory = (navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const state = {
+    location: null,
+    weather: null,
+    air: null,
+    alerts: null,
+    unit: 'celsius',
+    updatedAt: null,
+    fromCache: false,
+    view: 'today',
+    loading: false,
+    locationIntent: 0,
+    searchTimer: null,
+    searchVersion: 0,
+    requestController: null,
+    refreshTimer: null,
+    clockTimer: null,
+    radarFrames: [],
+    radarHost: '',
+    radarIndex: -1,
+    radarPlaying: false,
+    radarTimer: null,
+    radarZoom: 6,
+    mapCenter: { lat: 20, lon: 0 },
+    mapDragging: null,
+    tileCache: new Map(),
+    mapSize: { width: 0, height: 0, dpr: 1 },
+    radarFetchTime: 0,
+    sky: { particles: [], clouds: [], raf: 0, frame: 0, last: 0, slowFrames: 0, quality: isLowMemory ? 0.62 : 1, type: 'empty', night: false, lastLightning: 0, lightningUntil: 0 }
+  };
+
+  try {
+    const prefs = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
+    state.unit = prefs.unit === 'fahrenheit' ? 'fahrenheit' : 'celsius';
+  } catch (_) {}
+  document.body.classList.toggle('unit-celsius', state.unit === 'celsius');
+  document.body.classList.toggle('unit-fahrenheit', state.unit === 'fahrenheit');
+
+  function safeText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+  function safeHttpsUrl(value, fallback = 'https://www.weather.gov/') {
+    try { const url = new URL(String(value || fallback), fallback); return url.protocol === 'https:' ? safeText(url.href) : fallback; } catch (_) { return fallback; }
+  }
+  function numberOrNull(value) { if (value === null || value === undefined || value === '') return null; const n = Number(value); return Number.isFinite(n) ? n : null; }
+  function displayNumber(value, digits = 0) {
+    const n = numberOrNull(value);
+    return n === null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits });
+  }
+  function temperature(value) { return displayNumber(value); }
+  function unitMark() { return state.unit === 'fahrenheit' ? '°F' : '°C'; }
+  function getCache() {
+    try { return JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); } catch (_) { return null; }
+  }
+  function saveCache() {
+    if (!state.weather || !state.location) return;
+    const cache = { location: state.location, weather: state.weather, air: state.air, alerts: state.alerts, unit: state.unit, updatedAt: state.updatedAt };
+    if (cache.alerts?.status === 'loading') cache.alerts = null;
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch (_) { toast('Offline storage is full. Weather will still work while online.', 'error'); }
+  }
+  function toast(message, kind = '') {
+    const el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.textContent = message;
+    $('#toastRegion').append(el);
+    window.setTimeout(() => el.remove(), 3600);
+  }
+  function formatLocalTime(iso) {
+    if (!iso) return '—';
+    const match = String(iso).match(/T(\d{2}):(\d{2})/);
+    if (!match) return '—';
+    const date = new Date(Date.UTC(2020, 0, 1, Number(match[1]), Number(match[2])));
+    return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(date);
+  }
+  function formatLocalDate(iso, options = {}) {
+    if (!iso) return '—';
+    const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return '—';
+    const date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12));
+    return new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', ...options }).format(date);
+  }
+  function locationNow() {
+    const timezone = state.weather?.timezone || state.location?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    try {
+      return new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: timezone, timeZoneName: 'short' }).format(new Date());
+    } catch (_) { return new Date().toLocaleString(); }
+  }
+  function cardinal(degrees) {
+    const d = numberOrNull(degrees);
+    if (d === null) return '—';
+    return ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'][Math.round((((d % 360) + 360) % 360) / 22.5) % 16];
+  }
+  function weatherInfo(code, isDay = true) {
+    const c = Number(code);
+    let title = 'Conditions unavailable';
+    let type = 'cloudy';
+    let iconType = 'cloudy';
+    if (c === 0) { title = isDay ? 'Clear sky' : 'Clear night'; type = 'sunny'; iconType = isDay ? 'sunny' : 'night'; }
+    else if (c === 1) { title = isDay ? 'Mainly clear' : 'Mostly clear'; type = 'sunny'; iconType = isDay ? 'sunny' : 'night'; }
+    else if (c === 2) { title = 'Partly cloudy'; type = 'cloudy'; iconType = 'cloudy'; }
+    else if (c === 3) { title = 'Overcast'; type = 'cloudy'; iconType = 'cloudy'; }
+    else if (c === 45 || c === 48) { title = c === 45 ? 'Fog' : 'Rime fog'; type = 'fog'; iconType = 'foggy'; }
+    else if ([51, 53, 55, 56, 57].includes(c)) { title = c < 56 ? 'Drizzle' : 'Freezing drizzle'; type = 'rain'; iconType = 'rainy'; }
+    else if ([61, 63, 65, 66, 67, 80, 81, 82].includes(c)) { title = c >= 80 ? 'Rain showers' : c >= 66 ? 'Freezing rain' : 'Rain'; type = 'rain'; iconType = 'rainy'; }
+    else if ([71, 73, 75, 77, 85, 86].includes(c)) { title = c >= 85 ? 'Snow showers' : c === 77 ? 'Snow grains' : 'Snow'; type = 'snow'; iconType = 'snowy'; }
+    else if ([95, 96, 99].includes(c)) { title = c === 95 ? 'Thunderstorm' : 'Thunderstorm with hail'; type = 'storm'; iconType = 'stormy'; }
+    return { title, type, iconType };
+  }
+  function weatherIcon(iconType, size = 22) {
+    const sun = '<circle cx="11" cy="11" r="4"/><path d="M11 1.5v2M11 18.5v2M1.5 11h2m15 0h2M4.3 4.3l1.4 1.4m10.6 10.6 1.4 1.4m0-13.4-1.4 1.4M5.7 16.3l-1.4 1.4"/>';
+    const cloud = '<path d="M6.3 17.5H16a4.1 4.1 0 0 0 .2-8.2 5.3 5.3 0 0 0-10.3 1.3 3.5 3.5 0 0 0 .4 6.9Z"/>';
+    const rain = '<path d="M6.3 14.5H16a4.1 4.1 0 0 0 .2-8.2 5.3 5.3 0 0 0-10.3 1.3 3.5 3.5 0 0 0 .4 6.9Z"/><path d="m7 16-1 2m6-2-1 2m6-2-1 2"/>';
+    const snow = '<path d="M6.3 13.5H16a4.1 4.1 0 0 0 .2-8.2 5.3 5.3 0 0 0-10.3 1.3 3.5 3.5 0 0 0 .4 6.9Z"/><path d="M7 16v4m-1.5-2.5h3m4.5-1.5v4m-1.5-2.5h3m3-1.5v4m-1.5-2.5h3"/>';
+    const storm = '<path d="M6.3 14.5H16a4.1 4.1 0 0 0 .2-8.2 5.3 5.3 0 0 0-10.3 1.3 3.5 3.5 0 0 0 .4 6.9Z"/><path d="m12 14-2 4h3l-1 3 4-5h-3l1-2"/>';
+    const fog = '<path d="M6 8.5a5 5 0 0 1 9.7 1.2A3.7 3.7 0 0 1 16 17H6a3 3 0 0 1 0-6h.3"/><path d="M4 19h13M7 21h11"/>';
+    const moon = '<path d="M18.5 14.2A8 8 0 0 1 9.8 3.4a8.5 8.5 0 1 0 8.7 10.8Z"/><path d="m16.4 4.1.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5.5-1.4Z"/>';
+    const d = { sunny: sun, cloudy: cloud, rainy: rain, snowy: snow, stormy: storm, foggy: fog, night: moon }[iconType] || cloud;
+    return `<svg viewBox="0 0 22 22" width="${size}" height="${size}" aria-hidden="true">${d}</svg>`;
+  }
+  function currentHourIndex() {
+    const hourly = state.weather?.hourly;
+    const times = hourly?.time || [];
+    const currentTime = state.weather?.current?.time || '';
+    const hour = `${currentTime.slice(0, 13)}:00`;
+    const exact = times.indexOf(hour);
+    if (exact >= 0) return exact;
+    const currentDate = currentTime.slice(0, 10);
+    const byDay = times.findIndex(t => t.slice(0, 10) === currentDate);
+    return Math.max(0, byDay);
+  }
+  function currentValue(key, hourlyFallback = false) {
+    const current = state.weather?.current || {};
+    let value = current[key];
+    if ((value === null || value === undefined) && hourlyFallback) {
+      const idx = currentHourIndex();
+      value = state.weather?.hourly?.[key]?.[idx];
+    }
+    return value;
+  }
+  function updateClock() {
+    if (state.weather && state.location) $('#localDateTime').textContent = locationNow();
+  }
+  function setScene() {
+    const current = state.weather?.current || {};
+    const info = weatherInfo(current.weather_code, Number(current.is_day) === 1);
+    const night = Number(current.is_day) === 0;
+    const scene = info.type;
+    document.body.classList.remove('scene-empty', 'scene-sunny', 'scene-cloudy', 'scene-rain', 'scene-snow', 'scene-storm', 'scene-fog', 'scene-night');
+    document.body.classList.add(`scene-${scene}`);
+    if (night) document.body.classList.add('scene-night');
+    const theme = scene === 'storm' ? '#1a2134' : night ? '#0a1125' : scene === 'rain' ? '#263b50' : scene === 'snow' ? '#71879a' : scene === 'fog' ? '#7a8891' : '#17273b';
+    $('meta[name="theme-color"]').setAttribute('content', theme);
+    state.sky.type = scene;
+    state.sky.night = night;
+    state.sky.particles = [];
+    state.sky.clouds = [];
+    state.sky.last = 0;
+    $('#sceneCaption').textContent = sceneCaption(info, night);
+    const icon = $('#conditionIcon');
+    icon.className = `condition-icon ${info.type === 'rain' ? 'is-rain' : info.type === 'snow' ? 'is-snow' : info.type === 'storm' ? 'is-storm' : info.type === 'cloudy' || info.type === 'fog' ? 'is-cloudy' : ''}`;
+    icon.innerHTML = weatherIcon(info.iconType, 24);
+    $('#conditionText').textContent = info.title;
+    skySetup();
+  }
+  function sceneCaption(info, night) {
+    if (info.type === 'storm') return 'Storm activity in the local atmosphere';
+    if (info.type === 'rain') return 'Rain moving through your local atmosphere';
+    if (info.type === 'snow') return 'Snow in your local atmosphere';
+    if (info.type === 'fog') return 'Reduced visibility in the local atmosphere';
+    if (night) return 'Night sky over your local atmosphere';
+    if (info.type === 'cloudy') return 'Cloud layers across the local atmosphere';
+    return 'A clear view of your local atmosphere';
+  }
+  function renderHero() {
+    if (!state.weather || !state.location) return;
+    const w = state.weather;
+    const c = w.current || {};
+    const info = weatherInfo(c.weather_code, Number(c.is_day) === 1);
+    $('#cityName').textContent = state.location.name || 'Current location';
+    $('#countryName').textContent = state.location.country ? `· ${state.location.country}` : '';
+    $('#currentTemp').textContent = temperature(c.temperature_2m);
+    $('#tempUnit').textContent = unitMark();
+    $('#metricTempUnit').textContent = unitMark();
+    $('#feelsLike').textContent = temperature(currentValue('apparent_temperature', true));
+    $('#humidity').textContent = displayNumber(currentValue('relative_humidity_2m', true));
+    $('#windSpeed').textContent = displayNumber(currentValue('wind_speed_10m', true));
+    $('#windDirection').textContent = `From the ${cardinal(currentValue('wind_direction_10m', true))}`;
+    $('#pressure').textContent = displayNumber(currentValue('pressure_msl', true));
+    $('#uvIndex').textContent = displayNumber(currentValue('uv_index', true), 1);
+    const vis = numberOrNull(currentValue('visibility', true));
+    $('#visibility').textContent = vis === null ? '—' : displayNumber(vis / 1000, 1);
+    $('#visibilityUnit').textContent = 'km';
+    $('#heroSummary').textContent = makeSummary(info, c);
+    $('#highLow').innerHTML = `<span>H <b>${temperature(w.daily?.temperature_2m_max?.[0])}${unitMark()}</b></span><span class="high-low-divider">/</span><span>L <b>${temperature(w.daily?.temperature_2m_min?.[0])}${unitMark()}</b></span>`;
+    const sunrise = w.daily?.sunrise?.[0];
+    const sunset = w.daily?.sunset?.[0];
+    const sr = formatLocalTime(sunrise);
+    const ss = formatLocalTime(sunset);
+    const nowMinute = minuteOf(w.current?.time);
+    const riseMinute = minuteOf(sunrise), setMinute = minuteOf(sunset);
+    const sunProgress = sunrise && sunset && setMinute > riseMinute ? Math.max(0, Math.min(100, (nowMinute - riseMinute) / (setMinute - riseMinute) * 100)) : 0;
+    $('#sunTimes').innerHTML = `<span class="sun-time-icon">◌</span><span>Sunrise <b>${sr}</b></span><span class="sun-progress"><i style="width:${sunProgress}%"></i></span><span>Sunset <b>${ss}</b></span>`;
+    $('#dataFreshness').classList.toggle('stale', state.fromCache);
+    $('#dataFreshness').innerHTML = `<i></i><span>${state.fromCache ? 'SAVED CONDITIONS' : 'LIVE CONDITIONS'}</span>`;
+    $('#lastUpdated').textContent = state.updatedAt ? `${state.fromCache ? 'Saved' : 'Updated'} ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(state.updatedAt))}` : 'Weather updates when you need them';
+    $('#modelStamp').textContent = `Open-Meteo · ${w.timezone_abbreviation || 'local model time'}`;
+    $('#forecastPlace').textContent = [state.location.name, state.location.country].filter(Boolean).join(', ') || 'Current location';
+    $('#liveLabel').textContent = state.fromCache ? 'LAST KNOWN ATMOSPHERE' : 'LIVE ATMOSPHERE';
+    document.body.classList.toggle('offline', !navigator.onLine || state.fromCache);
+    updateClock();
+    setScene();
+  }
+  function makeSummary(info, current) {
+    const feels = numberOrNull(current.apparent_temperature);
+    const pop = state.weather?.hourly?.precipitation_probability?.[currentHourIndex()];
+    let line = info.title;
+    if (feels !== null) line += `, with a feels-like temperature of ${Math.round(feels)}${unitMark()}.`;
+    if (numberOrNull(pop) !== null && Number(pop) >= 25) line += ` ${Math.round(Number(pop))}% chance of precipitation this hour.`;
+    return line;
+  }
+  function renderHourly() {
+    if (!state.weather?.hourly) return;
+    const h = state.weather.hourly;
+    const start = currentHourIndex();
+    const items = [];
+    for (let offset = 0; offset < 24; offset++) {
+      const i = start + offset;
+      if (!h.time?.[i]) break;
+      const isNow = offset === 0;
+      const info = weatherInfo(h.weather_code?.[i], isNow ? Number(state.weather.current?.is_day) === 1 : hourIsDay(h.time[i]));
+      const pop = numberOrNull(h.precipitation_probability?.[i]);
+      items.push(`<div class="hour-card" role="listitem"><span class="hour-time">${isNow ? 'Now' : safeText(formatLocalTime(h.time[i]))}</span><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 23)}</span><strong class="hour-temp">${temperature(h.temperature_2m?.[i])}${unitMark()}</strong><span class="hour-rain">${pop !== null ? `↘ ${Math.round(pop)}%` : ' '}</span></div>`);
+    }
+    $('#hourlyRail').innerHTML = items.join('');
+    const details = [];
+    for (let offset = 0; offset < 24; offset++) {
+      const i = start + offset;
+      if (!h.time?.[i]) break;
+      const info = weatherInfo(h.weather_code?.[i], offset === 0 ? Number(state.weather.current?.is_day) === 1 : hourIsDay(h.time[i]));
+      const pop = numberOrNull(h.precipitation_probability?.[i]);
+      details.push(`<article class="hour-detail glass-panel"><span class="hour-time">${offset === 0 ? 'Now' : safeText(formatLocalTime(h.time[i]))}</span><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 22)}</span><strong>${temperature(h.temperature_2m?.[i])}${unitMark()}</strong><small>${pop !== null ? `↘ ${Math.round(pop)}%` : '—'}</small></article>`);
+    }
+    $('#hourlyDetailGrid').innerHTML = details.join('');
+  }
+  function hourIsDay(iso) {
+    const sunrise = state.weather?.daily?.sunrise?.[0];
+    const sunset = state.weather?.daily?.sunset?.[0];
+    if (!sunrise || !sunset) return true;
+    const dateKey = String(iso).slice(0, 10);
+    const dayIndex = state.weather?.daily?.time?.indexOf(dateKey) ?? 0;
+    const riseMinute = minuteOf(state.weather?.daily?.sunrise?.[dayIndex] || sunrise);
+    const setMinute = minuteOf(state.weather?.daily?.sunset?.[dayIndex] || sunset);
+    const currentMinute = minuteOf(iso);
+    return currentMinute >= riseMinute && currentMinute < setMinute;
+  }
+  function minuteOf(iso) { const m = String(iso || '').match(/T(\d{2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : 0; }
+  function renderWeek() {
+    const d = state.weather?.daily;
+    if (!d?.time?.length) return;
+    const highValues = d.temperature_2m_max || [];
+    const lowValues = d.temperature_2m_min || [];
+    const temps = [...highValues, ...lowValues].map(numberOrNull).filter(value => value !== null);
+    if (!temps.length) return;
+    const min = Math.min(...temps), max = Math.max(...temps), span = Math.max(1, max - min);
+    const preview = [];
+    const full = [];
+    for (let i = 0; i < d.time.length; i++) {
+      const info = weatherInfo(d.weather_code?.[i], true);
+      const high = numberOrNull(highValues[i]), low = numberOrNull(lowValues[i]);
+      const dayName = i === 0 ? 'Today' : formatLocalDate(d.time[i], { weekday: 'short' });
+      const dayLong = i === 0 ? 'Today' : formatLocalDate(d.time[i], { weekday: 'long' });
+      const precip = numberOrNull(d.precipitation_probability_max?.[i]);
+      const wind = numberOrNull(d.wind_speed_10m_max?.[i]);
+      const direction = cardinal(d.wind_direction_10m_dominant?.[i]);
+      preview.push(`<div class="week-row" role="listitem"><span class="week-day">${safeText(dayName)}<small>${safeText(formatLocalDate(d.time[i], { month: 'short', day: 'numeric' }))}</small></span><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 21)}</span><span class="week-condition">${safeText(info.title)}</span><span class="week-high">${temperature(high)}${unitMark()}</span><span class="week-low">${temperature(low)}${unitMark()}</span><span class="week-pop">${precip !== null ? `↘ ${Math.round(precip)}%` : '—'}</span></div>`);
+      full.push(`<article class="forecast-row" role="listitem"><div class="forecast-date">${safeText(dayLong)}<small>${safeText(formatLocalDate(d.time[i], { month: 'long', day: 'numeric' }))}</small></div><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 22)}</span><span class="forecast-condition">${safeText(info.title)}</span><span class="forecast-temps">${temperature(high)}${unitMark()} <span>${temperature(low)}${unitMark()}</span></span><span class="forecast-pop">${precip !== null ? `↘ ${Math.round(precip)}%` : '—'}</span><span class="forecast-wind">${wind !== null ? `${Math.round(wind)} km/h ${direction}` : '—'}</span></article>`);
+    }
+    $('#weekPreview').innerHTML = preview.join('');
+    $('#forecastList').innerHTML = full.join('');
+    renderChart(d);
+  }
+  function smoothPath(points) {
+    if (!points.length) return '';
+    let path = `M ${points[0].x} ${points[0].y}`;
+    for (let i = 0; i < points.length - 1; i++) {
+      const midX = (points[i].x + points[i + 1].x) / 2;
+      const midY = (points[i].y + points[i + 1].y) / 2;
+      path += ` Q ${points[i].x} ${points[i].y} ${midX} ${midY}`;
+    }
+    const last = points[points.length - 1];
+    path += ` Q ${last.x} ${last.y} ${last.x} ${last.y}`;
+    return path;
+  }
+  function renderChart(d) {
+    const highs = (d.temperature_2m_max || []).map(numberOrNull);
+    const lows = (d.temperature_2m_min || []).map(numberOrNull);
+    const valid = [...highs, ...lows].filter(value => value !== null);
+    if (!valid.length || highs.some(value => value === null) || lows.some(value => value === null)) { $('#forecastChart').innerHTML = '<div class="chart-empty">Complete temperature outlook unavailable.</div>'; return; }
+    const min = Math.min(...valid), max = Math.max(...valid);
+    const padding = Math.max(2, (max - min) * .2);
+    const lo = min - padding, hi = max + padding;
+    const xStart = 44, xEnd = 660, yTop = 25, yBottom = 195;
+    const xAt = i => xStart + (xEnd - xStart) * (i / Math.max(1, highs.length - 1));
+    const yAt = v => yBottom - (v - lo) / (hi - lo || 1) * (yBottom - yTop);
+    const highPts = highs.map((v, i) => ({ x: xAt(i), y: yAt(v), v }));
+    const lowPts = lows.map((v, i) => ({ x: xAt(i), y: yAt(v), v }));
+    const highPath = smoothPath(highPts), lowPath = smoothPath(lowPts);
+    const highArea = `${highPath} L ${highPts.at(-1).x} ${yBottom} L ${highPts[0].x} ${yBottom} Z`;
+    const lowArea = `${lowPath} L ${lowPts.at(-1).x} ${yBottom} L ${lowPts[0].x} ${yBottom} Z`;
+    const grid = [0, 1, 2].map(i => {
+      const y = yTop + ((yBottom - yTop) * i / 2);
+      const value = Math.round(hi - (hi - lo) * i / 2);
+      return `<line class="chart-grid-line" x1="28" y1="${y}" x2="674" y2="${y}"/><text class="chart-label" x="2" y="${y + 3}">${value}${unitMark()}</text>`;
+    }).join('');
+    const points = highPts.map((p, i) => `<circle class="chart-point-high" cx="${p.x}" cy="${p.y}" r="3.2"><title>${safeText(formatLocalDate(d.time[i], { weekday: 'long' }))}: high ${p.v}${unitMark()}</title></circle><text class="chart-temp-label" x="${p.x}" y="${p.y - 11}" text-anchor="middle">${temperature(p.v)}${unitMark()}</text><circle class="chart-point-low" cx="${lowPts[i].x}" cy="${lowPts[i].y}" r="3"><title>Low ${lowPts[i].v}${unitMark()}</title></circle>`).join('');
+    $('#forecastChart').innerHTML = `<svg viewBox="0 0 700 220" role="img" aria-label="Seven-day forecast temperature graph"><defs><linearGradient id="areaHigh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3bd7b" stop-opacity=".22"/><stop offset="1" stop-color="#f3bd7b" stop-opacity="0"/></linearGradient><linearGradient id="areaLow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#89c8f5" stop-opacity=".13"/><stop offset="1" stop-color="#89c8f5" stop-opacity="0"/></linearGradient></defs>${grid}<path class="chart-area-high" d="${highArea}"/><path class="chart-area-low" d="${lowArea}"/><path class="chart-line-high" d="${highPath}"/><path class="chart-line-low" d="${lowPath}"/>${points}</svg>`;
+    $('#chartDays').innerHTML = d.time.map((date, i) => `<span>${safeText(i === 0 ? 'Today' : formatLocalDate(date, { weekday: 'short' }))}</span>`).join('');
+  }
+  function renderAir() {
+    const a = state.air?.current;
+    if (!a) {
+      $('#airValue').textContent = '—';
+      $('#airStatus').textContent = state.ancillaryLoading ? 'Checking current air data' : 'Air quality unavailable';
+      $('#airMetric').textContent = state.fromCache ? 'No saved air response' : 'Open-Meteo Air Quality';
+      $('#airUpdated').textContent = '—';
+      return;
+    }
+    const usValue = numberOrNull(a.us_aqi);
+    const europeanValue = numberOrNull(a.european_aqi);
+    const useUS = (state.location?.country_code === 'US' && usValue !== null) || europeanValue === null && usValue !== null;
+    const value = useUS ? usValue : europeanValue;
+    const metric = useUS ? 'US AQI' : 'European AQI';
+    $('#airPollutant').textContent = metric;
+    $('#airMetric').textContent = `Open-Meteo · ${metric}`;
+    $('#airUpdated').textContent = a.time ? formatLocalTime(a.time) : 'Current model';
+    if (value === null) {
+      $('#airValue').textContent = '—';
+      $('#airStatus').textContent = 'Index not available here';
+      return;
+    }
+    const bands = useUS ? [50, 100, 150, 200, 300] : [20, 40, 60, 80, 100];
+    const labels = useUS ? ['Good', 'Moderate', 'Unhealthy for sensitive groups', 'Unhealthy', 'Very unhealthy', 'Hazardous'] : ['Good', 'Fair', 'Moderate', 'Poor', 'Very poor', 'Extremely poor'];
+    const level = bands.findIndex(limit => value <= limit);
+    const selectedLevel = level < 0 ? 5 : level;
+    $('#airValue').textContent = Math.round(value);
+    $('#airStatus').textContent = labels[selectedLevel];
+    $('.air-scale').dataset.level = String(selectedLevel);
+    const colors = ['#a4e6be', '#c3e29e', '#f0d58f', '#efb18d', '#dc91a0', '#bd95d4'];
+    $('#airValue').style.color = colors[selectedLevel];
+    $('#airPulse').style.background = colors[selectedLevel];
+    $('#airPulse').style.boxShadow = `0 0 10px ${colors[selectedLevel]}88`;
+  }
+  function renderAlerts() {
+    const box = $('#alertContent');
+    if (state.location?.country_code !== 'US') {
+      box.innerHTML = '<p>The official alert feed available here is currently limited to the United States.</p>';
+      return;
+    }
+    if (state.alerts?.status === 'loading') { box.innerHTML = '<p>Checking the official alert feed for this location…</p>'; return; }
+    if (!state.alerts || state.alerts.status === 'unavailable') {
+      box.innerHTML = '<p>Official alert information could not be reached. Check your local weather service for urgent updates.</p>';
+      return;
+    }
+    const features = state.alerts.features || [];
+    if (!features.length) { box.innerHTML = '<p>No active alerts reported for this location by the National Weather Service.</p>'; return; }
+    box.innerHTML = features.slice(0, 3).map(feature => {
+      const p = feature.properties || {};
+      const ends = p.ends || p.expires;
+      return `<div class="alert-item"><strong>${safeText(p.event || 'Weather alert')}</strong><span>${safeText(p.headline || p.description || 'Details are available from the National Weather Service.')}</span>${ends ? `<span>Until ${safeText(new Date(ends).toLocaleString())}</span>` : ''}<a href="${safeHttpsUrl(p['@id'])}" target="_blank" rel="noreferrer">Official alert details ↗</a></div>`;
+    }).join('');
+  }
+  function renderAll() {
+    const hasData = Boolean(state.weather && state.location);
+    $('#weatherContent').hidden = !hasData;
+    $('#emptyState').hidden = hasData;
+    if (!hasData) return;
+    renderHero();
+    renderHourly();
+    renderWeek();
+    renderAir();
+    renderAlerts();
+    $('#radarLocation').innerHTML = `<span class="radar-location-dot"></span><span>${safeText([state.location.name, state.location.country].filter(Boolean).join(', ') || 'Selected location')}</span>`;
+    if (state.view === 'map') setTimeout(drawMap, 0);
+  }
+
+  async function fetchJSON(url, options = {}) {
+    const controller = new AbortController();
+    const relayAbort = () => controller.abort();
+    if (options.signal) {
+      if (options.signal.aborted) controller.abort();
+      else options.signal.addEventListener('abort', relayAbort, { once: true });
+    }
+    const timer = setTimeout(() => controller.abort(), options.timeout || 14000);
+    try {
+      const response = await fetch(url, { mode: 'cors', cache: options.cache || 'no-cache', signal: controller.signal, headers: options.headers || {} });
+      if (!response.ok) throw new Error(`Request failed (${response.status})`);
+      return await response.json();
+    } finally { clearTimeout(timer); if (options.signal) options.signal.removeEventListener('abort', relayAbort); }
+  }
+  function weatherURL(location) {
+    const url = new URL('https://api.open-meteo.com/v1/forecast');
+    url.search = new URLSearchParams({ latitude: String(location.latitude), longitude: String(location.longitude), current: CURRENT_FIELDS, hourly: HOURLY_FIELDS, daily: DAILY_FIELDS, forecast_days: '7', forecast_hours: '168', timezone: 'auto', wind_speed_unit: 'kmh', temperature_unit: state.unit }).toString();
+    return url.toString();
+  }
+  function airURL(location) {
+    const url = new URL('https://air-quality-api.open-meteo.com/v1/air-quality');
+    url.search = new URLSearchParams({ latitude: String(location.latitude), longitude: String(location.longitude), current: 'european_aqi,us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide', timezone: 'auto', forecast_days: '1' }).toString();
+    return url.toString();
+  }
+  async function reverseLocation(latitude, longitude) {
+    const params = new URLSearchParams({ format: 'jsonv2', lat: String(latitude), lon: String(longitude), zoom: '10', addressdetails: '1' });
+    try {
+      const data = await fetchJSON(`https://nominatim.openstreetmap.org/reverse?${params}`, { timeout: 9000, cache: 'force-cache', headers: { 'Accept-Language': 'en' } });
+      const a = data.address || {};
+      const name = a.city || a.town || a.village || a.municipality || a.county || a.suburb || data.name || 'Current location';
+      return { name, country: a.country || '', country_code: (a.country_code || '').toUpperCase(), latitude: Number(latitude), longitude: Number(longitude), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    } catch (_) {
+      return { name: 'Current location', country: '', country_code: '', latitude: Number(latitude), longitude: Number(longitude) };
+    }
+  }
+  async function requestAlerts(location, signal) {
+    if (location.country_code !== 'US') return { status: 'unsupported', features: [] };
+    const url = `https://api.weather.gov/alerts/active?point=${encodeURIComponent(location.latitude)},${encodeURIComponent(location.longitude)}`;
+    try { return await fetchJSON(url, { signal, timeout: 10000, cache: 'no-cache', headers: { Accept: 'application/geo+json' } }); }
+    catch (_) { return { status: 'unavailable', features: [] }; }
+  }
+  function cacheMatches(location, unit = state.unit) {
+    const cache = getCache();
+    if (!cache?.weather || !cache?.location || cache.unit !== unit) return null;
+    const samePlace = location.name && cache.location.name === location.name && (location.country_code || '') === (cache.location.country_code || '');
+    const distance = Math.abs(Number(cache.location.latitude) - Number(location.latitude)) + Math.abs(Number(cache.location.longitude) - Number(location.longitude));
+    return samePlace || distance < 0.02 ? cache : null;
+  }
+  async function loadWeather(location, { silent = false, doReverse = false } = {}) {
+    const seq = (state.loadSeq || 0) + 1;
+    state.loadSeq = seq;
+    if (state.requestController) state.requestController.abort();
+    const controller = new AbortController();
+    state.requestController = controller;
+    state.loading = true;
+    document.body.classList.add('data-loading');
+    $('#refreshBtn').classList.add('spinning');
+    const previous = { location: state.location, weather: state.weather, air: state.air, alerts: state.alerts, updatedAt: state.updatedAt, fromCache: state.fromCache };
+    state.ancillaryLoading = false;
+    state.location = location;
+    const cached = cacheMatches(location);
+    if (cached && (!state.weather || !silent)) {
+      state.weather = cached.weather;
+      state.air = cached.air;
+      state.alerts = cached.alerts;
+      state.updatedAt = cached.updatedAt;
+      state.fromCache = true;
+      renderAll();
+    }
+    try {
+      let resolvedLocation = location;
+      if (doReverse && (!location.name || location.name === 'Current location')) {
+        resolvedLocation = await reverseLocation(location.latitude, location.longitude);
+      }
+      const weatherPromise = fetchJSON(weatherURL(resolvedLocation), { signal: controller.signal });
+      const airPromise = fetchJSON(airURL(resolvedLocation), { signal: controller.signal }).catch(() => null);
+      const alertsPromise = requestAlerts(resolvedLocation, controller.signal);
+      const weather = await weatherPromise;
+      if (seq !== state.loadSeq) return;
+      state.location = resolvedLocation;
+      state.mapCenter = { lat: Number(resolvedLocation.latitude), lon: Number(resolvedLocation.longitude) };
+      state.weather = weather;
+      state.air = null;
+      state.alerts = { status: 'loading', features: [] };
+      state.ancillaryLoading = true;
+      state.updatedAt = new Date().toISOString();
+      state.fromCache = false;
+      state.loading = false;
+      renderAll();
+      saveCache();
+      if (state.view === 'map' && Date.now() - state.radarFetchTime > 300000) loadRadar(true);
+      Promise.all([airPromise, alertsPromise]).then(([air, alerts]) => {
+        if (seq !== state.loadSeq) return;
+        state.air = air;
+        state.alerts = alerts;
+        state.ancillaryLoading = false;
+        renderAir(); renderAlerts();
+        saveCache();
+      });
+      return true;
+    } catch (error) {
+      if (seq !== state.loadSeq || error.name === 'AbortError') return;
+      state.loading = false;
+      const fallback = cached || (previous.weather && previous.location ? previous : null);
+      if (fallback?.weather) {
+        state.location = fallback.location;
+        state.weather = fallback.weather;
+        state.air = fallback.air;
+        state.alerts = fallback.alerts?.status === 'loading' ? null : fallback.alerts;
+        state.updatedAt = fallback.updatedAt;
+        state.fromCache = cached ? true : fallback.fromCache;
+        state.ancillaryLoading = false;
+        renderAll();
+        if (!silent) toast('Showing the last saved weather. Connect to update live conditions.');
+      } else {
+        state.location = location;
+        if (!silent) toast(`Could not load live weather: ${error.message || 'Check your connection.'}`, 'error');
+        if (!state.weather) {
+          $('#liveLabel').textContent = 'CONNECTION NEEDED';
+          $('#dataFreshness').innerHTML = '<i></i><span>WEATHER UNAVAILABLE</span>';
+          $('#emptyState p').textContent = 'Live weather could not be reached. Check your connection, then refresh or search again.';
+        }
+      }
+      return false;
+    } finally {
+      if (seq === state.loadSeq) {
+        state.loading = false;
+        document.body.classList.remove('data-loading');
+        $('#refreshBtn').classList.remove('spinning');
+      }
+    }
+  }
+  function locate({ silent = false } = {}) {
+    const intent = ++state.locationIntent;
+    if (!navigator.geolocation) { toast('Location is not available in this browser. Search for a city instead.', 'error'); return; }
+    $('#locateBtn').classList.add('spinning');
+    if (!silent) toast('Finding your location…');
+    navigator.geolocation.getCurrentPosition(async position => {
+      if (intent !== state.locationIntent) return;
+      const location = await reverseLocation(position.coords.latitude, position.coords.longitude);
+      if (intent !== state.locationIntent) return;
+      $('#locateBtn').classList.remove('spinning');
+      const loaded = await loadWeather(location, { silent: true });
+      if (!silent) toast(loaded ? `Weather located for ${location.name}.` : 'Your location was found, but live weather could not be reached.', loaded ? '' : 'error');
+    }, error => {
+      if (intent !== state.locationIntent) return;
+      $('#locateBtn').classList.remove('spinning');
+      const message = error.code === 1 ? 'Location permission was not granted. Search for a city to continue.' : error.code === 2 ? 'Your location could not be determined. Try searching for a city.' : 'Location took too long. Search for a city or try again.';
+      if (!silent) toast(message, 'error');
+      else if (!state.weather) toast(message, 'error');
+    }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 });
+  }
+  async function searchLocations(query) {
+    const q = query.trim();
+    const version = ++state.searchVersion;
+    if (q.length < 2) { $('#searchResults').innerHTML = '<div class="search-prompt">Enter at least two characters to search.</div>'; return; }
+    $('#searchResults').innerHTML = '<div class="search-loading">Looking across the map…</div>';
+    const params = new URLSearchParams({ name: q, count: '8', language: 'en', format: 'json' });
+    try {
+      const data = await fetchJSON(`https://geocoding-api.open-meteo.com/v1/search?${params}`, { timeout: 10000 });
+      if (version !== state.searchVersion) return;
+      const results = data.results || [];
+      if (!results.length) { $('#searchResults').innerHTML = '<div class="search-empty">No matching places found. Try a nearby city or a longer name.</div>'; return; }
+      $('#searchResults').innerHTML = results.map((item, index) => {
+        const details = [item.admin1, item.country].filter((part, i, arr) => part && arr.indexOf(part) === i).join(', ');
+        return `<button class="search-result" role="option" aria-selected="false" type="button" data-result="${index}"><span class="result-pin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.1 7-12a7 7 0 1 0-14 0c0 5.9 7 12 7 12Z"/><circle cx="12" cy="9" r="2.4"/></svg></span><span class="result-info"><strong>${safeText(item.name)}</strong><small>${safeText(details || item.country_code || 'Location')}</small></span><span class="result-coords">${Number(item.latitude).toFixed(2)}°, ${Number(item.longitude).toFixed(2)}°</span></button>`;
+      }).join('');
+      $$('.search-result').forEach((button, index) => button.addEventListener('click', () => {
+        const item = results[index];
+        state.locationIntent++;
+        $('#locateBtn').classList.remove('spinning');
+        const loc = { name: item.name, country: item.country, country_code: (item.country_code || '').toUpperCase(), admin1: item.admin1 || '', latitude: item.latitude, longitude: item.longitude, timezone: item.timezone };
+        $('#searchDialog').close();
+        loadWeather(loc).then(() => {
+          const selected = state.location && state.location.name === loc.name && state.location.country_code === loc.country_code;
+          if (state.weather && selected) { history.replaceState(null, '', '#today'); switchView('today'); }
+        });
+      }));
+    } catch (_) {
+      if (version === state.searchVersion) $('#searchResults').innerHTML = '<div class="search-empty">Could not reach location search. Check your connection and try again.</div>';
+    }
+  }
+  function openSearch() {
+    const dialog = $('#searchDialog');
+    if (!dialog.open) dialog.showModal();
+    $('#citySearch').focus();
+    $('#citySearch').select();
+  }
+  function switchView(name) {
+    const view = ['today', 'forecast', 'map'].includes(name) ? name : 'today';
+    state.view = view;
+    $$('.view').forEach(section => {
+      const active = section.id === `${view}View`;
+      section.hidden = !active;
+      section.classList.toggle('active', active);
+    });
+    $$('.nav-link').forEach(button => button.classList.toggle('active', button.dataset.nav === view));
+    if (view !== 'map' && state.radarPlaying) stopRadarPlayback();
+    if (view === 'forecast' && state.weather) renderWeek();
+    if (view === 'map') {
+      if (state.location) state.mapCenter = { lat: Number(state.location.latitude), lon: Number(state.location.longitude) };
+      resizeMap();
+      if (Date.now() - state.radarFetchTime > 300000 || !state.radarFrames.length) loadRadar();
+      else drawMap();
+    }
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+  }
+  function openAbout() { $('#aboutDialog').showModal(); }
+  function toggleUnits() {
+    const oldUnit = state.unit;
+    state.unit = state.unit === 'celsius' ? 'fahrenheit' : 'celsius';
+    if (state.weather) state.weather = convertWeatherUnits(state.weather, oldUnit, state.unit);
+    document.body.classList.toggle('unit-celsius', state.unit === 'celsius');
+    document.body.classList.toggle('unit-fahrenheit', state.unit === 'fahrenheit');
+    try { localStorage.setItem(PREF_KEY, JSON.stringify({ unit: state.unit })); } catch (_) {}
+    if (!state.location) return;
+    toast(`Switching to ${state.unit === 'celsius' ? 'Celsius' : 'Fahrenheit'}…`);
+    loadWeather(state.location, { silent: true });
+  }
+
+  function convertWeatherUnits(weather, from, to) {
+    if (from === to || !weather) return weather;
+    const convert = value => value == null ? value : from === 'celsius' ? Number(value) * 9 / 5 + 32 : (Number(value) - 32) * 5 / 9;
+    const next = JSON.parse(JSON.stringify(weather));
+    for (const group of ['current', 'hourly', 'daily']) {
+      if (!next[group]) continue;
+      for (const [key, value] of Object.entries(next[group])) {
+        if (!/(^temperature_2m|^apparent_temperature)/.test(key)) continue;
+        next[group][key] = Array.isArray(value) ? value.map(convert) : convert(value);
+      }
+    }
+    if (next.current_units) { next.current_units.temperature_2m = to === 'celsius' ? '°C' : '°F'; next.current_units.apparent_temperature = to === 'celsius' ? '°C' : '°F'; }
+    if (next.hourly_units) { next.hourly_units.temperature_2m = to === 'celsius' ? '°C' : '°F'; next.hourly_units.apparent_temperature = to === 'celsius' ? '°C' : '°F'; }
+    if (next.daily_units) { next.daily_units.temperature_2m_max = to === 'celsius' ? '°C' : '°F'; next.daily_units.temperature_2m_min = to === 'celsius' ? '°C' : '°F'; }
+    return next;
+  }
+  function restoreCache() {
+    const cache = getCache();
+    if (!cache?.weather || !cache?.location) return false;
+    state.location = cache.location;
+    state.weather = cache.unit === state.unit ? cache.weather : convertWeatherUnits(cache.weather, cache.unit || 'celsius', state.unit);
+    state.air = cache.air;
+    state.alerts = cache.alerts;
+    state.updatedAt = cache.updatedAt;
+    state.fromCache = true;
+    renderAll();
+    return true;
+  }
+  function initialize() {
+    if (navigator.connection?.saveData) state.sky.quality = Math.min(state.sky.quality, .5);
+    setupEvents();
+    startClock();
+    const hadSaved = restoreCache();
+    if (hadSaved && state.location) loadWeather(state.location, { silent: true });
+    else locate({ silent: true });
+    state.refreshTimer = window.setInterval(() => {
+      if (!document.hidden && state.location && navigator.onLine) loadWeather(state.location, { silent: true });
+    }, 15 * 60 * 1000);
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+  function startClock() { state.clockTimer = setInterval(updateClock, 30000); }
+  function setupEvents() {
+    $$('[data-nav]').forEach(el => el.addEventListener('click', event => {
+      event.preventDefault();
+      const view = el.dataset.nav;
+      history.replaceState(null, '', `#${view}`);
+      switchView(view);
+    }));
+    $('#searchOpen').addEventListener('click', openSearch);
+    $('#emptySearch').addEventListener('click', openSearch);
+    $('#locateBtn').addEventListener('click', () => locate());
+    $('#emptyLocate').addEventListener('click', () => locate());
+    $('#dialogLocate').addEventListener('click', () => { $('#searchDialog').close(); locate(); });
+    $('#unitBtn').addEventListener('click', toggleUnits);
+    $('#aboutBtn').addEventListener('click', openAbout);
+    $('#refreshBtn').addEventListener('click', () => state.location ? loadWeather(state.location) : locate());
+    $('#citySearch').addEventListener('input', event => {
+      clearTimeout(state.searchTimer);
+      const q = event.target.value;
+      state.searchTimer = setTimeout(() => searchLocations(q), 260);
+    });
+    $('#citySearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); clearTimeout(state.searchTimer); searchLocations(event.currentTarget.value); } });
+    document.addEventListener('click', event => {
+      const close = event.target.closest('[data-close]');
+      if (close) $(`#${close.dataset.close}`).close();
+    });
+    document.addEventListener('keydown', event => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openSearch(); }
+      if (event.key === 'Escape' && state.radarPlaying) stopRadarPlayback();
+    });
+    $('#radarRange').addEventListener('input', event => {
+      state.radarIndex = Number(event.currentTarget.value);
+      updateRadarTimeline();
+      drawMap();
+    });
+    $('#radarPlay').addEventListener('click', () => state.radarPlaying ? stopRadarPlayback() : startRadarPlayback());
+    $('#radarRefresh').addEventListener('click', () => loadRadar(true));
+    $('#zoomIn').addEventListener('click', () => zoomMap(1));
+    $('#zoomOut').addEventListener('click', () => zoomMap(-1));
+    $('#recenterMap').addEventListener('click', () => {
+      if (state.location) state.mapCenter = { lat: Number(state.location.latitude), lon: Number(state.location.longitude) };
+      state.radarZoom = 6;
+      drawMap();
+    });
+    setupMapEvents();
+    let touchY = null;
+    document.addEventListener('touchstart', event => { if (window.scrollY <= 0 && event.touches.length === 1) touchY = event.touches[0].clientY; }, { passive: true });
+    document.addEventListener('touchend', event => {
+      if (touchY !== null && state.location && event.changedTouches[0].clientY - touchY > 105 && window.scrollY <= 0) loadWeather(state.location);
+      touchY = null;
+    }, { passive: true });
+    window.addEventListener('resize', () => { if (state.view === 'map') resizeMap(); });
+    window.addEventListener('online', () => { document.body.classList.remove('offline'); if (state.location) loadWeather(state.location, { silent: true }); });
+    window.addEventListener('offline', () => document.body.classList.add('offline'));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { cancelAnimationFrame(state.sky.raf); state.sky.raf = 0; }
+      else {
+        skyAnimate();
+        if (state.view === 'map') drawMap();
+        if (state.location && Date.now() - Date.parse(state.updatedAt || 0) > 15 * 60 * 1000 && navigator.onLine) loadWeather(state.location, { silent: true });
+      }
+    });
+    if (location.hash && ['#today', '#forecast', '#map'].includes(location.hash)) switchView(location.hash.slice(1));
+  }
+
+  // Procedural sky: restrained canvas layers keep the scene atmospheric on mobile GPUs.
+  function skySetup() {
+    const canvas = $('#skyCanvas');
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(1, rect.width), height = Math.max(1, rect.height);
+    const type = state.sky.type;
+    const base = type === 'storm' ? 28 : type === 'rain' ? 42 : type === 'snow' ? 50 : type === 'cloudy' ? 45 : type === 'fog' ? 26 : 18;
+    const cover = numberOrNull(state.weather?.current?.cloud_cover) ?? 35;
+    const coverageScale = type === 'sunny' ? .18 + cover / 100 * 1.4 : type === 'cloudy' || type === 'fog' ? .55 + cover / 200 : .48 + cover / 220;
+    const cloudCount = Math.round(base * coverageScale * state.sky.quality);
+    state.sky.clouds = Array.from({ length: cloudCount }, (_, i) => ({ x: Math.random() * width, y: height * (.14 + Math.random() * .52), scale: .55 + Math.random() * 1.9, speed: (.012 + Math.random() * .035) * (i % 2 ? 1 : -1), alpha: .025 + Math.random() * .09, layer: Math.random() }));
+    const particleCount = Math.round(({ rain: 145, storm: 175, snow: 82, fog: 29, sunny: 20, cloudy: 15 }[type] || 13) * state.sky.quality);
+    state.sky.particles = Array.from({ length: particleCount }, () => ({ x: Math.random() * width, y: Math.random() * height, speed: .5 + Math.random() * 2.2, size: .6 + Math.random() * 2.2, drift: (Math.random() - .5) * 1.4, length: 7 + Math.random() * 20, phase: Math.random() * Math.PI * 2, alpha: .14 + Math.random() * .4 }));
+    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    if (ctx) {
+      const dpr = Math.min(window.devicePixelRatio || 1, isLowMemory ? 1 : 1.35);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#17273b';
+      ctx.fillRect(0, 0, width, height);
+    }
+    cancelAnimationFrame(state.sky.raf);
+    state.sky.raf = 0;
+    if (!prefersReducedMotion && !document.hidden) skyAnimate();
+    else skyFrame(performance.now(), true);
+  }
+  function skyPalette() {
+    const night = state.sky.night;
+    if (night) return ['#081024', '#17243b', '#44495f'];
+    const phase = mapDaylight();
+    const dawn = phase < .18, dusk = phase > .82;
+    if (dawn || dusk) {
+      const warm = { sunny: ['#506b91', '#a8899d', '#edb58f'], cloudy: ['#596b80', '#9b9ca9', '#c7a99e'], rain: ['#364a67', '#6e718b', '#b08e8b'], storm: ['#171f35', '#494963', '#886d79'], snow: ['#6e819b', '#a9adb9', '#d2c8c1'], fog: ['#718291', '#a8aaaF', '#d1c0b5'] };
+      return warm[state.sky.type] || warm.sunny;
+    }
+    return ({ sunny: ['#315f88', '#78a8c4', '#dfbda1'], cloudy: ['#526777', '#8499a6', '#bbc0be'], rain: ['#24384e', '#536a80', '#86929b'], storm: ['#101a2c', '#303a50', '#646779'], snow: ['#607a8d', '#9eb2c2', '#d2d9de'], fog: ['#657787', '#a8b4bd', '#d3d7d5'] }[state.sky.type] || ['#182b43', '#4d6c8e', '#93a8bb']);
+  }
+  function mapDaylight() {
+    const now = state.weather?.current?.time;
+    const sunrise = state.weather?.daily?.sunrise?.[0];
+    const sunset = state.weather?.daily?.sunset?.[0];
+    if (!now || !sunrise || !sunset) return .57;
+    const minute = minuteOf(now), rise = minuteOf(sunrise), set = minuteOf(sunset);
+    return Math.max(0, Math.min(1, (minute - rise) / Math.max(1, set - rise)));
+  }
+  function skyFrame(time, staticOnly = false) {
+    const canvas = $('#skyCanvas');
+    const ctx = canvas?.getContext('2d', { alpha: false, desynchronized: true });
+    if (!ctx) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, isLowMemory ? 1 : 1.35);
+    const width = canvas.width / dpr, height = canvas.height / dpr;
+    if (!width || !height) return;
+    const elapsed = state.sky.last ? Math.min(60, time - state.sky.last) / 16.67 : 1;
+    state.sky.last = time;
+    const palette = skyPalette();
+    const gradient = ctx.createLinearGradient(0, 0, 0, height);
+    gradient.addColorStop(0, palette[0]); gradient.addColorStop(.56, palette[1]); gradient.addColorStop(1, palette[2]);
+    ctx.fillStyle = gradient; ctx.fillRect(0, 0, width, height);
+    const isNight = state.sky.night;
+    const dayPhase = mapDaylight();
+    const sunX = width * (.07 + dayPhase * .86);
+    const sunY = height * (.52 - Math.sin(dayPhase * Math.PI) * .42);
+    if (isNight) drawStars(ctx, width, height, time);
+    else if (state.sky.type !== 'storm' && state.sky.type !== 'fog') drawSun(ctx, sunX, sunY, time, state.sky.type);
+    const atmospheric = ctx.createLinearGradient(0, height * .36, 0, height);
+    atmospheric.addColorStop(0, 'rgba(255,226,188,0)');
+    atmospheric.addColorStop(.69, isNight ? 'rgba(145,158,214,.06)' : 'rgba(255,227,200,.11)');
+    atmospheric.addColorStop(1, isNight ? 'rgba(13,22,44,.32)' : 'rgba(54,65,73,.25)');
+    ctx.fillStyle = atmospheric; ctx.fillRect(0, height * .3, width, height * .7);
+    if (state.sky.type !== 'sunny' || Number(state.weather?.current?.cloud_cover || 0) > 25) drawClouds(ctx, width, height, elapsed);
+    drawHorizon(ctx, width, height);
+    drawParticles(ctx, width, height, elapsed, time);
+    if (state.sky.type === 'storm') drawLightning(ctx, width, height, time);
+    if (!staticOnly && !document.hidden && !prefersReducedMotion) state.sky.raf = requestAnimationFrame(skyAnimate);
+    state.sky.frame++;
+  }
+  function drawSun(ctx, x, y, time, type) {
+    const radius = Math.max(29, Math.min(58, window.innerWidth * .055));
+    const pulse = 1 + Math.sin(time * .0003) * .015;
+    const glow = ctx.createRadialGradient(x, y, radius * .1, x, y, radius * 3.8);
+    glow.addColorStop(0, type === 'sunny' ? 'rgba(255,224,173,.36)' : 'rgba(255,221,171,.18)');
+    glow.addColorStop(.4, 'rgba(255,209,157,.08)'); glow.addColorStop(1, 'rgba(255,209,157,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, radius * 3.8, 0, Math.PI * 2); ctx.fill();
+    ctx.save(); ctx.translate(x, y); ctx.rotate(time * .000025);
+    const rayCount = 17;
+    for (let i = 0; i < rayCount; i++) {
+      const angle = (Math.PI * 2 * i) / rayCount;
+      ctx.strokeStyle = `rgba(255,232,197,${.07 + Math.sin(time * .0007 + i) * .025})`;
+      ctx.lineWidth = i % 2 ? 1 : 1.5;
+      ctx.beginPath(); ctx.moveTo(Math.cos(angle) * radius * 1.23, Math.sin(angle) * radius * 1.23); ctx.lineTo(Math.cos(angle) * radius * (1.66 + Math.sin(time * .0008 + i) * .05), Math.sin(angle) * radius * (1.66 + Math.sin(time * .0008 + i) * .05)); ctx.stroke();
+    }
+    ctx.restore();
+    const disk = ctx.createRadialGradient(x - radius * .28, y - radius * .34, radius * .04, x, y, radius * pulse);
+    disk.addColorStop(0, '#fff9e7'); disk.addColorStop(.48, '#ffe7b8'); disk.addColorStop(1, '#f6bd84');
+    ctx.fillStyle = disk; ctx.beginPath(); ctx.arc(x, y, radius * pulse, 0, Math.PI * 2); ctx.fill();
+  }
+  function drawStars(ctx, width, height, time) {
+    const amount = Math.round(94 * state.sky.quality);
+    for (let i = 0; i < amount; i++) {
+      const x = (i * 139.73) % width;
+      const y = (i * 67.11) % (height * .68);
+      const twinkle = .18 + (Math.sin(time * .0005 + i * 4) + 1) * .23;
+      const cloudCover = Number(state.weather?.current?.cloud_cover || 0) / 100;
+      ctx.fillStyle = `rgba(225,235,255,${Math.max(.025, twinkle * (1 - cloudCover * .78))})`;
+      ctx.beginPath(); ctx.arc(x, y, i % 11 === 0 ? 1.15 : .65, 0, Math.PI * 2); ctx.fill();
+    }
+    const moonX = width * .77, moonY = height * .22, r = Math.max(22, Math.min(43, width * .04));
+    const glow = ctx.createRadialGradient(moonX, moonY, 2, moonX, moonY, r * 3.3);
+    glow.addColorStop(0, 'rgba(202,217,255,.24)'); glow.addColorStop(1, 'rgba(172,191,255,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(moonX, moonY, r * 3.3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#e1e8fb'; ctx.beginPath(); ctx.arc(moonX, moonY, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(117,134,181,.2)'; ctx.beginPath(); ctx.arc(moonX + r * .34, moonY - r * .19, r * .88, 0, Math.PI * 2); ctx.fill();
+  }
+  function drawClouds(ctx, width, height, elapsed) {
+    const windSpeed = numberOrNull(state.weather?.current?.wind_speed_10m) || 0;
+    const windDirection = numberOrNull(state.weather?.current?.wind_direction_10m) || 0;
+    const windX = Math.cos((windDirection + 180) * Math.PI / 180) * Math.min(.2, windSpeed / 180);
+    for (const cloud of state.sky.clouds) {
+      cloud.x += (cloud.speed + windX) * elapsed;
+      if (cloud.x > width + 240) cloud.x = -240;
+      if (cloud.x < -240) cloud.x = width + 240;
+      const scale = cloud.scale * (width < 600 ? .8 : 1.25);
+      const x = cloud.x, y = cloud.y, w = 102 * scale, h = 27 * scale;
+      const storm = state.sky.type === 'storm', night = state.sky.night;
+      const gradient = ctx.createLinearGradient(0, y - h, 0, y + h);
+      gradient.addColorStop(0, storm ? `rgba(146,157,187,${cloud.alpha * .9})` : night ? `rgba(164,183,220,${cloud.alpha})` : `rgba(244,246,241,${cloud.alpha})`);
+      gradient.addColorStop(1, storm ? `rgba(57,70,97,${cloud.alpha * 2.6})` : night ? `rgba(84,105,148,${cloud.alpha * 1.9})` : `rgba(137,164,188,${cloud.alpha * 1.8})`);
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.ellipse(x, y, w * .62, h * .53, 0, 0, Math.PI * 2);
+      ctx.ellipse(x - w * .28, y + h * .02, w * .3, h * .52, 0, 0, Math.PI * 2);
+      ctx.ellipse(x + w * .18, y - h * .32, w * .32, h * .7, 0, 0, Math.PI * 2);
+      ctx.ellipse(x + w * .48, y + h * .03, w * .29, h * .48, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  function drawHorizon(ctx, width, height) {
+    const y = height * .82;
+    ctx.save();
+    const snow = state.sky.type === 'snow';
+    ctx.globalAlpha = state.sky.type === 'sunny' ? .23 : .34;
+    const back = ctx.createLinearGradient(0, y - 80, 0, height);
+    back.addColorStop(0, snow ? '#c5d9e5' : state.sky.night ? '#465574' : '#8599a3'); back.addColorStop(1, snow ? '#8099a9' : state.sky.night ? '#131d34' : '#314353');
+    ctx.fillStyle = back; ctx.beginPath(); ctx.moveTo(0, y + 22); ctx.bezierCurveTo(width * .17, y - 74, width * .29, y + 35, width * .46, y - 35); ctx.bezierCurveTo(width * .61, y - 100, width * .75, y + 28, width, y - 42); ctx.lineTo(width, height); ctx.lineTo(0, height); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = .22;
+    ctx.fillStyle = snow ? '#d9e6ec' : state.sky.night ? '#10192b' : '#283d4a'; ctx.beginPath(); ctx.moveTo(0, y + 56); ctx.bezierCurveTo(width * .18, y + 9, width * .25, y + 76, width * .49, y + 26); ctx.bezierCurveTo(width * .66, y - 10, width * .8, y + 89, width, y + 20); ctx.lineTo(width, height); ctx.lineTo(0, height); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  function drawParticles(ctx, width, height, elapsed, time) {
+    const type = state.sky.type;
+    const windSpeed = numberOrNull(state.weather?.current?.wind_speed_10m) || 0;
+    const windDirection = numberOrNull(state.weather?.current?.wind_direction_10m) || 0;
+    const windDrift = Math.sin((windDirection + 180) * Math.PI / 180) * Math.min(4.2, windSpeed / 13);
+    ctx.save();
+    if (type === 'rain' || type === 'storm') {
+      ctx.strokeStyle = type === 'storm' ? 'rgba(198,220,247,.33)' : 'rgba(207,229,247,.3)';
+      ctx.lineWidth = .8;
+      for (const p of state.sky.particles) {
+        p.y += (8 + p.speed * 7) * elapsed;
+        p.x += (p.drift * .28 + windDrift * .48 + (type === 'storm' ? -1.7 : -.8)) * elapsed;
+        if (p.y > height + 30) { p.y = -30; p.x = Math.random() * width; }
+        if (p.x < -20) p.x = width + 10;
+        ctx.globalAlpha = p.alpha;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.length * .18, p.y + p.length); ctx.stroke();
+      }
+      ctx.globalAlpha = .18;
+      for (let i = 0; i < 5; i++) {
+        const rippleX = (i * width / 5 + (time * .014) % (width / 5)) % width;
+        const rippleY = height * (.83 + (i % 3) * .045);
+        const radius = 3 + ((time / 950 + i * 8) % 9);
+        ctx.strokeStyle = 'rgba(219,239,250,.42)'; ctx.lineWidth = .7;
+        ctx.beginPath(); ctx.ellipse(rippleX, rippleY, radius * 1.7, radius * .36, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+    } else if (type === 'snow') {
+      for (const p of state.sky.particles) {
+        p.y += p.speed * elapsed;
+        p.x += (Math.sin(time * .0006 + p.phase) * .55 + p.drift * .28 + windDrift) * elapsed;
+        if (p.y > height + 6) { p.y = -5; p.x = Math.random() * width; }
+        if (p.x > width) p.x = 0; if (p.x < 0) p.x = width;
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = '#eff8ff'; ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (type === 'fog') {
+      for (const p of state.sky.particles) {
+        p.x += p.speed * .45 * elapsed;
+        if (p.x > width + 150) p.x = -100;
+        const fog = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 95 + p.size * 20);
+        fog.addColorStop(0, 'rgba(235,239,236,.035)'); fog.addColorStop(1, 'rgba(235,239,236,0)');
+        ctx.fillStyle = fog; ctx.fillRect(p.x - 120, p.y - 70, 240, 140);
+      }
+    } else if (type === 'sunny' && !state.sky.night) {
+      for (const p of state.sky.particles) {
+        const x = (p.x + time * .004 * p.speed) % width;
+        const y = p.y * .77;
+        ctx.globalAlpha = .14 + Math.sin(time * .001 + p.phase) * .08;
+        ctx.fillStyle = '#fff1d7'; ctx.beginPath(); ctx.arc(x, y, p.size * .6, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+  function drawLightning(ctx, width, height, time) {
+    if (!state.sky.lastLightning) state.sky.lastLightning = time + 5000 + Math.random() * 9000;
+    if (time > state.sky.lastLightning) {
+      state.sky.lightningUntil = time + 115 + Math.random() * 100;
+      state.sky.lastLightning = time + 9000 + Math.random() * 14000;
+    }
+    if (time < state.sky.lightningUntil) {
+      ctx.fillStyle = `rgba(207,215,255,${.16 + Math.random() * .14})`;
+      ctx.fillRect(0, 0, width, height);
+      ctx.strokeStyle = 'rgba(221,229,255,.78)'; ctx.lineWidth = 1.5; ctx.shadowColor = '#cad8ff'; ctx.shadowBlur = 12;
+      const x = width * (.28 + Math.random() * .5); const y = height * .1;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 12, y + height * .12); ctx.lineTo(x + 5, y + height * .15); ctx.lineTo(x - 9, y + height * .29); ctx.stroke(); ctx.shadowBlur = 0;
+    }
+  }
+  function skyAnimate(time) {
+    if (state.sky.raf && document.hidden) return;
+    const now = time || performance.now();
+    if (state.sky.last && now - state.sky.last > 36 && !isLowMemory) state.sky.slowFrames++; else state.sky.slowFrames = Math.max(0, state.sky.slowFrames - 1);
+    if (state.sky.slowFrames > 60 && state.sky.quality > .5) {
+      state.sky.quality = .5;
+      skySetup();
+      return;
+    }
+    const frameInterval = state.sky.quality <= .5 || isLowMemory ? 33 : 16;
+    if (!state.sky.last || now - state.sky.last >= frameInterval) skyFrame(now);
+    else state.sky.raf = requestAnimationFrame(skyAnimate);
+  }
+
+  // Small raster map, centered on the selected coordinates and capped to RainViewer's current zoom range.
+  function project(lat, lon, zoom) {
+    const world = 256 * 2 ** zoom;
+    const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
+    const x = (lon + 180) / 360 * world;
+    const sin = Math.sin(clampedLat * Math.PI / 180);
+    const y = (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * world;
+    return { x, y, world };
+  }
+  function unproject(x, y, zoom) {
+    const world = 256 * 2 ** zoom;
+    const wrappedX = ((x % world) + world) % world;
+    const clampedY = Math.max(0, Math.min(world, y));
+    const lon = wrappedX / world * 360 - 180;
+    const n = Math.PI - 2 * Math.PI * clampedY / world;
+    const lat = 180 / Math.PI * Math.atan(Math.sinh(n));
+    return { lat, lon };
+  }
+  function resizeMap() {
+    const canvas = $('#radarCanvas');
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    state.mapSize = { width: rect.width, height: rect.height, dpr };
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    drawMap();
+  }
+  function imageFor(url) {
+    if (state.tileCache.has(url)) return state.tileCache.get(url);
+    const img = new Image();
+    const entry = { img, ready: false, failed: false };
+    img.decoding = 'async';
+    img.onload = () => { entry.ready = true; if (state.view === 'map') drawMap(); };
+    img.onerror = () => { entry.failed = true; };
+    img.src = url;
+    state.tileCache.set(url, entry);
+    if (state.tileCache.size > 220) {
+      const first = state.tileCache.keys().next().value;
+      state.tileCache.delete(first);
+    }
+    return entry;
+  }
+  function drawMap() {
+    const canvas = $('#radarCanvas');
+    if (!canvas || !state.mapSize.width) return;
+    const { width, height, dpr } = state.mapSize;
+    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#172538'; ctx.fillRect(0, 0, width, height);
+    const z = state.radarZoom;
+    const center = project(state.mapCenter.lat, state.mapCenter.lon, z);
+    const tilePx = 256;
+    const left = width / 2 - center.x;
+    const top = height / 2 - center.y;
+    const firstX = Math.floor((center.x - width / 2) / tilePx);
+    const lastX = Math.floor((center.x + width / 2) / tilePx);
+    const firstY = Math.max(0, Math.floor((center.y - height / 2) / tilePx));
+    const lastY = Math.min(2 ** z - 1, Math.floor((center.y + height / 2) / tilePx));
+    const n = 2 ** z;
+    let tilesReady = 0;
+    const currentFrame = state.radarFrames[state.radarIndex] || state.radarFrames[state.radarFrames.length - 1];
+    for (let x = firstX; x <= lastX; x++) {
+      const wrappedX = ((x % n) + n) % n;
+      for (let y = firstY; y <= lastY; y++) {
+        const px = left + x * tilePx;
+        const py = top + y * tilePx;
+        const baseUrl = `https://basemaps.cartocdn.com/dark_all/${z}/${wrappedX}/${y}.png`;
+        const base = imageFor(baseUrl);
+        if (base.ready) { ctx.drawImage(base.img, px, py, tilePx, tilePx); tilesReady++; }
+        if (currentFrame && state.radarHost) {
+          const radarUrl = `${state.radarHost}${currentFrame.path}/256/${z}/${wrappedX}/${y}/2/1_0.png`;
+          const radar = imageFor(radarUrl);
+          if (radar.ready) { ctx.drawImage(radar.img, px, py, tilePx, tilePx); tilesReady++; }
+        }
+      }
+    }
+    // The location marker is centered because the map pans around the selected coordinate.
+    const cx = width / 2, cy = height / 2;
+    ctx.save();
+    ctx.shadowColor = 'rgba(125,198,252,.8)'; ctx.shadowBlur = 13;
+    ctx.fillStyle = '#c4e8ff'; ctx.beginPath(); ctx.arc(cx, cy, 4.2, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0; ctx.strokeStyle = 'rgba(191,229,255,.8)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, 10, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+    const loading = $('#radarLoading');
+    if (tilesReady > 0 || !state.radarFrames.length) loading.hidden = true;
+    if (!state.radarFrames.length && state.radarFetchTime) {
+      $('#radarStatus').textContent = 'Radar frames unavailable';
+    }
+  }
+  function zoomMap(delta) {
+    state.radarZoom = Math.max(2, Math.min(7, state.radarZoom + delta));
+    drawMap();
+  }
+  function setupMapEvents() {
+    const canvas = $('#radarCanvas');
+    canvas.addEventListener('pointerdown', event => {
+      canvas.setPointerCapture(event.pointerId);
+      canvas.classList.add('dragging');
+      const center = project(state.mapCenter.lat, state.mapCenter.lon, state.radarZoom);
+      state.mapDragging = { x: event.clientX, y: event.clientY, centerX: center.x, centerY: center.y, moved: false };
+    });
+    canvas.addEventListener('pointermove', event => {
+      if (!state.mapDragging) return;
+      const dx = event.clientX - state.mapDragging.x, dy = event.clientY - state.mapDragging.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) state.mapDragging.moved = true;
+      const pos = unproject(state.mapDragging.centerX - dx, state.mapDragging.centerY - dy, state.radarZoom);
+      state.mapCenter = pos;
+      drawMap();
+    });
+    const end = () => { state.mapDragging = null; canvas.classList.remove('dragging'); };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener('wheel', event => { event.preventDefault(); zoomMap(event.deltaY < 0 ? 1 : -1); }, { passive: false });
+  }
+  async function loadRadar(force = false) {
+    if (Date.now() - state.radarFetchTime < 90000 && state.radarFrames.length && !force) { drawMap(); return; }
+    $('#radarLoading').hidden = false;
+    $('#radarStatus').textContent = 'Fetching recent radar…';
+    $('#radarRefresh').classList.add('spinning');
+    try {
+      const data = await fetchJSON('https://api.rainviewer.com/public/weather-maps.json', { timeout: 12000, cache: 'no-cache' });
+      state.radarHost = data.host || '';
+      state.radarFrames = data.radar?.past || [];
+      state.radarFetchTime = Date.now();
+      state.radarIndex = Math.max(0, state.radarFrames.length - 1);
+      const range = $('#radarRange');
+      range.min = '0'; range.max = String(Math.max(0, state.radarFrames.length - 1)); range.value = String(state.radarIndex);
+      $('#radarStatus').textContent = state.radarFrames.length ? `${state.radarFrames.length} recent radar frames` : 'No recent frames available';
+      drawTimeline();
+      drawMap();
+      if (!state.radarFrames.length) $('#radarLoading').hidden = true;
+    } catch (_) {
+      state.radarFetchTime = Date.now();
+      $('#radarStatus').textContent = 'Radar service unavailable';
+      $('#radarLoading').hidden = true;
+      toast('Recent radar data could not be reached.', 'error');
+    } finally { $('#radarRefresh').classList.remove('spinning'); }
+  }
+  function drawTimeline() {
+    $('#timelineFrames').innerHTML = state.radarFrames.map((_, i) => `<span class="${i === state.radarIndex ? 'selected' : ''}"></span>`).join('');
+    updateRadarTimeline();
+  }
+  function updateRadarTimeline() {
+    const frame = state.radarFrames[state.radarIndex];
+    $('#radarRange').value = String(Math.max(0, state.radarIndex));
+    $('#timelineFrames').querySelectorAll('span').forEach((el, index) => el.classList.toggle('selected', index <= state.radarIndex));
+    $('#radarFrameTime').textContent = frame?.time ? new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(frame.time * 1000)) : '—';
+  }
+  function startRadarPlayback() {
+    if (state.radarFrames.length < 2) { toast('Radar playback needs at least two available frames.'); return; }
+    state.radarPlaying = true;
+    $('#radarPlay').classList.add('is-playing');
+    $('#radarPlay').setAttribute('aria-label', 'Pause radar timeline');
+    $('#radarPlay').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM14 5h4v14h-4z"/></svg>';
+    state.radarTimer = setInterval(() => {
+      state.radarIndex = (state.radarIndex + 1) % state.radarFrames.length;
+      updateRadarTimeline(); drawMap();
+    }, 650);
+  }
+  function stopRadarPlayback() {
+    state.radarPlaying = false;
+    clearInterval(state.radarTimer);
+    $('#radarPlay').classList.remove('is-playing');
+    $('#radarPlay').setAttribute('aria-label', 'Play radar timeline');
+    $('#radarPlay').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7V5Z"/></svg>';
+  }
+
+  initialize();
+})();
