@@ -7,13 +7,15 @@
   <meta name="description" content="AR WEATHER — a living window into the weather around you.">
   <title>AR WEATHER — Outside, right now</title>
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="preload" as="image" href="./logo.png">
+  <link rel="icon" href="./logo.png" type="image/png" sizes="512x512">
+  <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body class="scene-empty">
   <div class="launch-screen" id="launchScreen" role="status" aria-label="Starting AR WEATHER">
     <div class="launch-content">
-      <div class="launch-emblem"><span class="launch-orbit"></span><img src="./icon.svg" alt=""></div>
+      <div class="launch-emblem"><span class="launch-orbit"></span><img src="./logo.png" alt=""></div>
       <div class="launch-wordmark">AR <strong>WEATHER</strong></div>
       <div class="launch-tagline">YOUR SKY, IN MOTION</div>
       <span class="launch-progress"><i></i></span>
@@ -24,7 +26,7 @@
   <div class="rain-glass" aria-hidden="true"></div>
   <div class="app-shell">
     <header class="topbar">
-      <a class="brand" href="#today" aria-label="AR WEATHER home" data-nav="today"><span class="brand-mark" aria-hidden="true"><img src="./icon.svg" alt=""></span><span class="brand-name">AR <strong>WEATHER</strong></span></a>
+      <a class="brand" href="#today" aria-label="AR WEATHER home" data-nav="today"><span class="brand-mark" aria-hidden="true"><img src="./logo.png" alt=""></span><span class="brand-name">AR <strong>WEATHER</strong></span></a>
       <div class="header-center"><span class="live-indicator"><i></i><span id="liveLabel">LIVE ATMOSPHERE</span></span></div>
       <div class="top-actions">
         <button class="icon-button location-button" id="locateBtn" type="button" aria-label="Use my location" title="Use my location"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.1 7-12a7 7 0 1 0-14 0c0 5.9 7 12 7 12Z"/><circle cx="12" cy="9" r="2.4"/><path d="M12 2V0M22 9h2M0 9h2"/></svg></button>
@@ -84,7 +86,7 @@
     <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
   </div>
   <dialog class="search-dialog glass-panel" id="searchDialog" aria-labelledby="searchTitle"><div class="dialog-head"><div><span class="eyebrow"><span class="eyebrow-rule"></span> FIND YOUR SKY</span><h2 id="searchTitle">Where in the world?</h2></div><button class="dialog-close" type="button" data-close="searchDialog" aria-label="Close search">×</button></div><label class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.5"/><path d="m16 16 5 5"/></svg><input id="citySearch" type="search" placeholder="Search a city or postal code" autocomplete="off" enterkeyhint="search"><span class="search-hint">↵</span></label><div class="search-results" id="searchResults" role="listbox" aria-label="Location search results"><div class="search-prompt">Try a city name, anywhere in the world.</div></div><div class="dialog-foot"><span>Location data by GeoNames · Open-Meteo</span><button type="button" id="dialogLocate">Use my current location <span>↗</span></button></div></dialog>
-  <dialog class="about-dialog glass-panel" id="aboutDialog" aria-labelledby="aboutTitle"><button class="dialog-close about-close" type="button" data-close="aboutDialog" aria-label="Close about">×</button><span class="about-mark"><img src="./icon.svg" alt=""></span><span class="eyebrow"><span class="eyebrow-rule"></span> WEATHER, MADE VISIBLE</span><h2 id="aboutTitle">AR WEATHER</h2><p>A living window into the atmosphere around you. Current conditions, forecasts and air quality come from live provider responses. Your last view stays on this device for offline moments.</p><div class="about-sources"><span>Weather & air · <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a></span><span>Radar · <a href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">RainViewer</a></span><span>Map · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a></span></div></dialog>
+  <dialog class="about-dialog glass-panel" id="aboutDialog" aria-labelledby="aboutTitle"><button class="dialog-close about-close" type="button" data-close="aboutDialog" aria-label="Close about">×</button><span class="about-mark"><img src="./logo.png" alt=""></span><span class="eyebrow"><span class="eyebrow-rule"></span> WEATHER, MADE VISIBLE</span><h2 id="aboutTitle">AR WEATHER</h2><p>A living window into the atmosphere around you. Current conditions, forecasts and air quality come from live provider responses. Your last view stays on this device for offline moments.</p><div class="about-sources"><span>Weather & air · <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a></span><span>Radar · <a href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">RainViewer</a></span><span>Map · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a></span></div></dialog>
   <script src="./app.js" defer></script>
 </body>
 </html>

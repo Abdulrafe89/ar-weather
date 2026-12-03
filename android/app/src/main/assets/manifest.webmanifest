@@ -1,6 +1,6 @@
 {
   "id": "./",
-  "name": "AR WEATHER — Outside, right now",
+  "name": "AR WEATHER \u2014 Outside, right now",
   "short_name": "AR WEATHER",
   "description": "A living window into the weather around you.",
   "start_url": "./",
@@ -27,9 +27,9 @@
       "purpose": "any maskable"
     },
     {
-      "src": "./icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "./logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any"
     }
   ]
