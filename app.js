@@ -6,6 +6,7 @@
   const LAUNCH_STARTED_AT = performance.now();
   const RADAR_METADATA_URL = 'https://api.rainviewer.com/public/weather-maps.json';
   const RADAR_TILE_COLOR = 2; // RainViewer Universal Blue; public feed needs no API key.
+  const CARTO_BASEMAP_KEY = 'cb1_5kjp_1_9c8174f95ddbddf1f3df6e59'; // CARTO public basemap client key.
   const CACHE_KEY = 'ar-weather-cache-v1';
   const PREF_KEY = 'ar-weather-prefs-v1';
   const CURRENT_FIELDS = 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,uv_index';
@@ -1033,7 +1034,7 @@
       for (let y = firstY; y <= lastY; y++) {
         const px = left + x * tilePx;
         const py = top + y * tilePx;
-        const baseUrl = `https://basemaps.cartocdn.com/dark_all/${z}/${wrappedX}/${y}.png`;
+        const baseUrl = 'https://basemaps.cartocdn.com/dark_all/' + z + '/' + wrappedX + '/' + y + '.png?key=' + encodeURIComponent(CARTO_BASEMAP_KEY);
         const base = imageFor(baseUrl);
         if (base.ready) { ctx.drawImage(base.img, px, py, tilePx, tilePx); tilesReady++; }
         if (currentFrame && state.radarHost) {
