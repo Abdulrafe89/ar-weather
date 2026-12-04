@@ -293,7 +293,7 @@ public final class WeatherWallpaperService extends WallpaperService {
                     new int[] { sunGlow, Color.argb(20, 255, 202, 144), Color.TRANSPARENT },
                     new float[] { 0f, .36f, 1f }, Shader.TileMode.CLAMP);
             sunDiskShader = new RadialGradient(sunX - radius * .28f, sunY - radius * .34f,
-                    radius * .04f, sunX, sunY, radius,
+                    radius,
                     new int[] { Color.rgb(255, 249, 231), Color.rgb(255, 231, 184), Color.rgb(246, 189, 132) },
                     new float[] { 0f, .48f, 1f }, Shader.TileMode.CLAMP);
 
