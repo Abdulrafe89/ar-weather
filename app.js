@@ -12,7 +12,7 @@
   const CURRENT_FIELDS = 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,uv_index';
   const HOURLY_FIELDS = 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,visibility,uv_index';
   const DAILY_FIELDS = 'weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant';
-  const isLowMemory = (navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+  const isLowMemory = (navigator.deviceMemory && navigator.deviceMemory <= 6) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6);
   const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const isMobileGPU = window.matchMedia('(max-width: 760px)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const sunRayGeometry = Array.from({ length: 12 }, (_, i) => { const angle = Math.PI * 2 * i / 12; return { x: Math.cos(angle), y: Math.sin(angle), length: i % 2 ? 1.62 : 1.72 }; });
@@ -45,7 +45,7 @@
     mapSize: { width: 0, height: 0, dpr: 1 },
     radarFetchTime: 0,
     mapDrawRaf: 0,
-    sky: { particles: [], clouds: [], raf: 0, frame: 0, last: 0, slowFrames: 0, quality: isLowMemory ? 0.62 : 1, type: 'empty', night: false, lastLightning: 0, lightningUntil: 0, context: null, width: 0, height: 0, dpr: 1, palette: null, backgroundGradient: null, atmosphericGradient: null, horizonBackGradient: null, horizonFrontGradient: null, sunGlowGradient: null, sunDiskGradient: null, moonGlowGradient: null, fogTexture: null }
+    sky: { particles: [], clouds: [], raf: 0, frame: 0, last: 0, lastRafTime: 0, frameAccumulator: 0, slowFrames: 0, quality: isLowMemory ? 0.62 : 1, type: 'empty', night: false, lastLightning: 0, lightningUntil: 0, context: null, width: 0, height: 0, dpr: 1, palette: null, backgroundGradient: null, atmosphericGradient: null, horizonBackGradient: null, horizonFrontGradient: null, sunGlowGradient: null, sunDiskGradient: null, moonGlowGradient: null, fogTexture: null }
   };
 
   try {
@@ -755,7 +755,7 @@
     window.addEventListener('online', () => { document.body.classList.remove('offline'); if (state.location) loadWeather(state.location, { silent: true }); });
     window.addEventListener('offline', () => document.body.classList.add('offline'));
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { cancelAnimationFrame(state.sky.raf); state.sky.raf = 0; }
+      if (document.hidden) { cancelAnimationFrame(state.sky.raf); state.sky.raf = 0; state.sky.last = 0; state.sky.lastRafTime = 0; state.sky.frameAccumulator = 0; }
       else {
         skyAnimate();
         if (state.view === 'map') drawMap();
@@ -767,7 +767,7 @@
 
   // Procedural sky: restrained canvas layers keep the scene atmospheric on mobile GPUs.
   function skyDpr() {
-    const cap = isLowMemory ? 0.95 : isMobileGPU ? 1.15 : 1.35;
+    const cap = isLowMemory ? 0.88 : isMobileGPU ? 1.0 : 1.35;
     return Math.min(window.devicePixelRatio || 1, cap);
   }
   function skySetup() {
@@ -791,10 +791,10 @@
     const base = type === 'storm' ? 28 : type === 'rain' ? 42 : type === 'snow' ? 50 : type === 'cloudy' ? 45 : type === 'fog' ? 20 : 18;
     const cover = numberOrNull(state.weather?.current?.cloud_cover) ?? 35;
     const coverageScale = type === 'sunny' ? .18 + cover / 100 * 1.4 : type === 'cloudy' || type === 'fog' ? .55 + cover / 200 : .48 + cover / 220;
-    const complexity = isMobileGPU ? .68 : 1;
+    const complexity = isMobileGPU ? .56 : 1;
     const cloudCount = Math.round(base * coverageScale * state.sky.quality * complexity);
     state.sky.clouds = Array.from({ length: cloudCount }, (_, i) => ({ x: Math.random() * width, y: height * (.14 + Math.random() * .52), scale: .55 + Math.random() * 1.9, speed: (.012 + Math.random() * .035) * (i % 2 ? 1 : -1), alpha: .025 + Math.random() * .09, layer: Math.random() }));
-    const mobileParticleScale = isMobileGPU ? .68 : 1;
+    const mobileParticleScale = isMobileGPU ? .55 : 1;
     const particleCount = Math.round(({ rain: 115, storm: 135, snow: 58, fog: 14, sunny: 12, cloudy: 10 }[type] || 10) * state.sky.quality * mobileParticleScale);
     state.sky.particles = Array.from({ length: particleCount }, () => ({ x: Math.random() * width, y: Math.random() * height, speed: .5 + Math.random() * 2.2, size: .6 + Math.random() * 2.2, drift: (Math.random() - .5) * 1.4, length: 7 + Math.random() * 20, phase: Math.random() * Math.PI * 2, alpha: .14 + Math.random() * .4 }));
 
@@ -854,6 +854,9 @@
     ctx.fillRect(0, 0, width, height);
     cancelAnimationFrame(state.sky.raf);
     state.sky.raf = 0;
+    state.sky.last = 0;
+    state.sky.lastRafTime = 0;
+    state.sky.frameAccumulator = 0;
     if (!prefersReducedMotion && !document.hidden) skyAnimate();
     else skyFrame(performance.now(), true);
   }
@@ -1027,17 +1030,22 @@
     }
   }
   function skyAnimate(time) {
-    if (state.sky.raf && document.hidden) return;
+    if (document.hidden || prefersReducedMotion) { state.sky.raf = 0; return; }
     const now = time || performance.now();
+    const callbackDelta = state.sky.lastRafTime ? Math.min(100, now - state.sky.lastRafTime) : 1000 / 60;
+    state.sky.lastRafTime = now;
+    state.sky.frameAccumulator += callbackDelta;
     if (state.sky.last && now - state.sky.last > 24) state.sky.slowFrames++; else state.sky.slowFrames = Math.max(0, state.sky.slowFrames - 1);
     if (state.sky.slowFrames > 45 && state.sky.quality > .4) {
       state.sky.quality = Math.max(.4, state.sky.quality * .75);
       skySetup();
       return;
     }
-    const frameInterval = 16;
-    if (!state.sky.last || now - state.sky.last >= frameInterval) skyFrame(now);
-    else state.sky.raf = requestAnimationFrame(skyAnimate);
+    const frameInterval = 1000 / 60;
+    if (!state.sky.last || state.sky.frameAccumulator >= frameInterval) {
+      state.sky.frameAccumulator %= frameInterval;
+      skyFrame(now);
+    } else state.sky.raf = requestAnimationFrame(skyAnimate);
   }
 
   // Small raster map, centered on the selected coordinates and capped to RainViewer's current zoom range.
