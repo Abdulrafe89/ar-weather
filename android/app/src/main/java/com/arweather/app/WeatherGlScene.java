@@ -1,11 +1,13 @@
 package com.arweather.app;
 
+import android.graphics.Bitmap;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
 import android.opengl.EGLDisplay;
 import android.opengl.EGLSurface;
 import android.opengl.GLES20;
+import android.opengl.GLUtils;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Surface;
@@ -27,7 +29,8 @@ final class WeatherGlScene {
             "precision mediump float;\n" +
             "varying vec2 vUv;\n" +
             "uniform float uTime,uAspect,uDay,uNight,uWarm,uSunX,uSunY,uMoonX,uMoonY;\n" +
-            "uniform float uPhase,uFromPhase,uPhaseMix,uOffset;\n" +
+            "uniform float uPhase,uFromPhase,uPhaseMix,uOffset,uHasAtlas,uPanelAspect;\n" +
+            "uniform sampler2D uAtlas;\n" +
             "float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }\n" +
             "float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); float a=hash(i),b=hash(i+vec2(1.0,0.0)),c=hash(i+vec2(0.0,1.0)),d=hash(i+vec2(1.0,1.0)); return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }\n" +
             "float cloudFbm(vec2 p){ return noise(p)*.625+noise(p*2.03+vec2(8.1,17.2))*.25+noise(p*4.06+vec2(3.4,6.8))*.125; }\n" +
@@ -41,9 +44,19 @@ final class WeatherGlScene {
             "  vec3 low=mix(phaseLow(uFromPhase),phaseLow(uPhase),uPhaseMix);\n" +
             "  vec3 col=mix(low,mid,smoothstep(.31,.66,uv.y));\n" +
             "  col=mix(col,top,smoothstep(.58,.98,uv.y));\n" +
+            "  vec2 photoUv=vec2(.5)+(uv-.5)*vec2(min(1.0,uAspect/uPanelAspect),min(1.0,uPanelAspect/uAspect));\n" +
+            "  photoUv.x=clamp(photoUv.x+.002*sin(uTime*.08)+uOffset*.006,.006,.994);\n" +
+            "  photoUv.y=clamp(photoUv.y+.0015*cos(uTime*.06),.004,.996);\n" +
+            "  float fromX=(uFromPhase+mix(.012,.988,photoUv.x))*.25;\n" +
+            "  float toX=(uPhase+mix(.012,.988,photoUv.x))*.25;\n" +
+            "  vec3 fromPhoto=texture2D(uAtlas,vec2(fromX,1.0-photoUv.y)).rgb;\n" +
+            "  vec3 toPhoto=texture2D(uAtlas,vec2(toX,1.0-photoUv.y)).rgb;\n" +
+            "  vec3 photo=mix(fromPhoto,toPhoto,uPhaseMix);\n" +
+            "  float procedural=1.0-uHasAtlas;\n" +
+            "  col=mix(col,photo,uHasAtlas);\n" +
             "  float sunDist=length((uv-vec2(uSunX,uSunY))*vec2(uAspect,1.0));\n" +
-            "  col+=vec3(1.0,.48,.23)*exp(-sunDist*12.0)*uDay*.25;\n" +
-            "  col+=vec3(.95,.38,.22)*exp(-sunDist*4.4)*uWarm*.13;\n" +
+            "  col+=vec3(1.0,.48,.23)*exp(-sunDist*12.0)*uDay*mix(.25,.045,uHasAtlas);\n" +
+            "  col+=vec3(.95,.38,.22)*exp(-sunDist*4.4)*uWarm*mix(.13,.035,uHasAtlas);\n" +
             "  if(uv.y>.38 && uv.y<.91){\n" +
             "    vec2 cp=vec2((uv.x+uTime*.0022)*4.2,uv.y*3.1);\n" +
             "    float n=cloudFbm(cp);\n" +
@@ -54,12 +67,12 @@ final class WeatherGlScene {
             "    cloudDay=mix(cloudDay,vec3(.98,.65,.46),uWarm*.46);\n" +
             "    vec3 cloudNight=vec3(.18,.24,.37);\n" +
             "    vec3 cloudColor=mix(cloudDay,cloudNight,uNight*.84)*silver;\n" +
-            "    col=mix(col,cloudColor,cloud*.82);\n" +
+            "    col=mix(col,cloudColor,cloud*.82*mix(1.0,.20,uHasAtlas));\n" +
             "  }\n" +
             "  vec2 cell=floor(uv*vec2(122.0,86.0));\n" +
             "  float star=step(.9965,hash(cell));\n" +
             "  float twinkle=.42+.58*sin(uTime*1.4+hash(cell+9.0)*6.28);\n" +
-            "  col+=vec3(.68,.78,1.0)*star*twinkle*uNight*smoothstep(.36,.52,uv.y);\n" +
+            "  col+=vec3(.68,.78,1.0)*star*twinkle*uNight*smoothstep(.36,.52,uv.y)*mix(1.0,.18,uHasAtlas);\n" +
             "  float x=uv.x+uOffset*.035+sin(uTime*.035)*.0015;\n" +
             "  float hFar=ridge(x,4.1,1.7,.405,.075);\n" +
             "  float hMid=ridge(x,5.7,7.2,.315,.105);\n" +
@@ -69,22 +82,22 @@ final class WeatherGlScene {
             "  vec3 farColor=mix(vec3(.14,.22,.34),vec3(.43,.50,.56),uDay);\n" +
             "  farColor=mix(farColor,vec3(.13,.16,.24),uNight*.38);\n" +
             "  farColor*=.70+nFar*.40+lightSide*.16;\n" +
-            "  float farMask=smoothstep(-.003,.004,hFar-uv.y);\n" +
+            "  float farMask=smoothstep(-.003,.004,hFar-uv.y)*procedural;\n" +
             "  col=mix(col,farColor,farMask);\n" +
-            "  float snowFar=(1.0-smoothstep(.012,.038,hFar-uv.y))*step(uv.y,hFar)*smoothstep(.28,.68,nFar);\n" +
+            "  float snowFar=(1.0-smoothstep(.012,.038,hFar-uv.y))*step(uv.y,hFar)*smoothstep(.28,.68,nFar)*procedural;\n" +
             "  col=mix(col,vec3(.78,.83,.84),snowFar*.74);\n" +
             "  float nMid=.5+.5*sin(x*34.0+uv.y*7.0+2.0)*sin(uv.y*49.0-x*14.0);\n" +
             "  vec3 midColor=mix(vec3(.075,.13,.22),vec3(.25,.34,.35),uDay);\n" +
             "  midColor=mix(midColor,vec3(.045,.07,.13),uNight*.42);\n" +
             "  midColor*=.65+nMid*.44+lightSide*.19;\n" +
-            "  col=mix(col,midColor,smoothstep(-.002,.004,hMid-uv.y));\n" +
-            "  float snowMid=(1.0-smoothstep(.009,.031,hMid-uv.y))*step(uv.y,hMid)*smoothstep(.50,.76,nMid);\n" +
+            "  col=mix(col,midColor,smoothstep(-.002,.004,hMid-uv.y)*procedural);\n" +
+            "  float snowMid=(1.0-smoothstep(.009,.031,hMid-uv.y))*step(uv.y,hMid)*smoothstep(.50,.76,nMid)*procedural;\n" +
             "  col=mix(col,vec3(.84,.88,.88),snowMid*.70);\n" +
             "  float nNear=.5+.5*sin(x*46.0+uv.y*9.0+7.0)*sin(uv.y*64.0-x*20.0);\n" +
             "  vec3 nearColor=mix(vec3(.035,.082,.105),vec3(.10,.23,.15),uDay);\n" +
             "  nearColor=mix(nearColor,vec3(.025,.05,.075),uNight*.35);\n" +
             "  nearColor*=.66+nNear*.48+lightSide*.16;\n" +
-            "  col=mix(col,nearColor,smoothstep(-.002,.004,hNear-uv.y));\n" +
+            "  col=mix(col,nearColor,smoothstep(-.002,.004,hNear-uv.y)*procedural);\n" +
             "  float waterLine=.255+.007*sin(uv.x*8.0+uTime*.12);\n" +
             "  if(uv.y<waterLine){\n" +
             "    float depth=clamp(uv.y/waterLine,0.0,1.0);\n" +
@@ -98,8 +111,12 @@ final class WeatherGlScene {
             "    water+=vec3(.68,.74,.71)*glint;\n" +
             "    water+=vec3(.9,.52,.31)*reflection*smoothstep(.45,.95,ripple)*.42;\n" +
             "    water+=vec3(.46,.61,.88)*moonReflection*smoothstep(.42,.95,ripple)*.25;\n" +
-            "    col=mix(col,water,1.0-smoothstep(waterLine-.005,waterLine+.005,uv.y));\n" +
+            "    col=mix(col,water,(1.0-smoothstep(waterLine-.005,waterLine+.005,uv.y))*procedural);\n" +
             "  }\n" +
+            "  float photoWater=(1.0-smoothstep(.22,.31,uv.y))*uHasAtlas;\n" +
+            "  float photoRipple=sin(uv.x*194.0+uTime*1.7+sin(uv.y*89.0+uTime)*1.5);\n" +
+            "  float photoGlint=smoothstep(.48,.98,photoRipple)*max(0.0,.35+.65*sin(uTime*.4+uv.x*8.0));\n" +
+            "  col+=vec3(.24,.31,.33)*photoWater*photoGlint*.075;\n" +
             "  vec2 sunP=(uv-vec2(uSunX,uSunY))*vec2(uAspect,1.0);\n" +
             "  float sunR=length(sunP);\n" +
             "  float sunRadius=.034;\n" +
@@ -109,7 +126,7 @@ final class WeatherGlScene {
             "    vec3 light=normalize(vec3(-.34,.52,.82));\n" +
             "    float shade=.56+.44*max(dot(normal,light),0.0);\n" +
             "    vec3 sphere=mix(vec3(.91,.39,.12),vec3(1.0,.91,.66),shade);\n" +
-            "    col=mix(col,sphere,(1.0-smoothstep(sunRadius-.001,sunRadius+.001,sunR))*smoothstep(.04,.35,uDay));\n" +
+            "    col=mix(col,sphere,(1.0-smoothstep(sunRadius-.001,sunRadius+.001,sunR))*smoothstep(.04,.35,uDay)*procedural);\n" +
             "  }\n" +
             "  vec2 moonP=(uv-vec2(uMoonX,uMoonY))*vec2(uAspect,1.0);\n" +
             "  float moonR=length(moonP);\n" +
@@ -120,9 +137,9 @@ final class WeatherGlScene {
             "    float shade=.42+.58*max(dot(normal,normalize(vec3(-.48,.44,.76))),0.0);\n" +
             "    float crater=(.5+.5*sin(q.x*8.0+q.y*4.0)*sin(q.y*11.0-q.x*7.0))*.12;\n" +
             "    vec3 sphere=vec3(.73,.80,.94)*shade-crater;\n" +
-            "    col=mix(col,sphere,(1.0-smoothstep(moonRadius-.001,moonRadius+.001,moonR))*uNight);\n" +
+            "    col=mix(col,sphere,(1.0-smoothstep(moonRadius-.001,moonRadius+.001,moonR))*uNight*procedural);\n" +
             "  }\n" +
-            "  float grain=(hash(gl_FragCoord.xy+uTime)-.5)*.018;\n" +
+            "  float grain=(hash(gl_FragCoord.xy+uTime)-.5)*.018*mix(1.0,.25,uHasAtlas);\n" +
             "  return clamp(col+grain,0.0,1.0);\n" +
             "}\n" +
             "void main(){ gl_FragColor=vec4(sceneColor(vUv),1.0); }\n";
@@ -148,6 +165,7 @@ final class WeatherGlScene {
     private int sceneProgram;
     private int blitProgram;
     private int sceneTexture;
+    private int atlasTexture;
     private int framebuffer;
     private int aPositionScene;
     private int aUvScene;
@@ -167,6 +185,9 @@ final class WeatherGlScene {
     private int uFromPhase;
     private int uPhaseMix;
     private int uOffset;
+    private int uAtlas;
+    private int uHasAtlas;
+    private int uPanelAspect;
     private long lastAnimationMillis;
     private float animationSeconds;
 
@@ -186,11 +207,15 @@ final class WeatherGlScene {
 
     boolean draw(Surface surface, int width, int height, long now, long animationMillis,
                  float sunX, float sunY, float moonX, float moonY, float solarAltitude,
-                 int phase, int fromPhase, float phaseMix, float pageOffset) {
+                 int phase, int fromPhase, float phaseMix, float pageOffset, Bitmap wallpaper) {
         if (disabled || width <= 0 || height <= 0 || surface == null || !surface.isValid()) return false;
         try {
             if (!ensureCurrent(surface, width, height)) {
                 disableWithCanvasFallback("EGL initialization failed", null);
+                return false;
+            }
+            if (!uploadWallpaperIfNeeded(wallpaper)) {
+                disableWithCanvasFallback("Wallpaper texture unavailable", null);
                 return false;
             }
 
@@ -225,6 +250,12 @@ final class WeatherGlScene {
             GLES20.glUniform1f(uFromPhase, fromPhase);
             GLES20.glUniform1f(uPhaseMix, clamp(phaseMix));
             GLES20.glUniform1f(uOffset, pageOffset);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, atlasTexture);
+            GLES20.glUniform1i(uAtlas, 1);
+            GLES20.glUniform1f(uHasAtlas, atlasTexture == 0 ? 0f : 1f);
+            GLES20.glUniform1f(uPanelAspect, wallpaper != null && wallpaper.getHeight() > 0
+                    ? wallpaper.getWidth() / (4f * wallpaper.getHeight()) : .444f);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6);
 
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
@@ -348,6 +379,31 @@ final class WeatherGlScene {
         uFromPhase = GLES20.glGetUniformLocation(sceneProgram, "uFromPhase");
         uPhaseMix = GLES20.glGetUniformLocation(sceneProgram, "uPhaseMix");
         uOffset = GLES20.glGetUniformLocation(sceneProgram, "uOffset");
+        uAtlas = GLES20.glGetUniformLocation(sceneProgram, "uAtlas");
+        uHasAtlas = GLES20.glGetUniformLocation(sceneProgram, "uHasAtlas");
+        uPanelAspect = GLES20.glGetUniformLocation(sceneProgram, "uPanelAspect");
+    }
+
+    private boolean uploadWallpaperIfNeeded(Bitmap wallpaper) {
+        if (wallpaper == null || wallpaper.isRecycled()) return true;
+        if (atlasTexture != 0) return true;
+        int[] ids = new int[1];
+        GLES20.glGenTextures(1, ids, 0);
+        atlasTexture = ids[0];
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, atlasTexture);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, wallpaper, 0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+        if (GLES20.glGetError() != GLES20.GL_NO_ERROR) {
+            GLES20.glDeleteTextures(1, ids, 0);
+            atlasTexture = 0;
+            Log.w(TAG, "Wallpaper texture upload failed; switching to the bitmap renderer");
+            return false;
+        }
+        return atlasTexture != 0;
     }
 
     private void setQuad(int position, int uv) {
@@ -414,6 +470,8 @@ final class WeatherGlScene {
             deleteRenderTarget();
             if (sceneProgram != 0) GLES20.glDeleteProgram(sceneProgram);
             if (blitProgram != 0) GLES20.glDeleteProgram(blitProgram);
+            if (atlasTexture != 0) GLES20.glDeleteTextures(1, new int[] { atlasTexture }, 0);
+            atlasTexture = 0;
             sceneProgram = 0;
             blitProgram = 0;
             releaseSurface();

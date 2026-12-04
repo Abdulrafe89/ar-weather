@@ -1,11 +1,15 @@
 package com.arweather.app;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -48,6 +52,11 @@ public final class WeatherWallpaperService extends WallpaperService {
         private final HandlerThread renderThread = new HandlerThread("ARWeatherWallpaper");
         private final Handler handler;
         private final WeatherGlScene glScene = new WeatherGlScene();
+        private final Paint wallpaperPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        private final Rect wallpaperSource = new Rect();
+        private final RectF wallpaperDestination = new RectF();
+        private Bitmap wallpaperBitmap;
+        private boolean wallpaperLoadAttempted;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path ridgePath = new Path();
         private final float[] starX = new float[STAR_COUNT];
@@ -137,6 +146,8 @@ public final class WeatherWallpaperService extends WallpaperService {
             handler.removeCallbacks(this);
             handler.post(() -> {
                 glScene.release();
+                if (wallpaperBitmap != null && !wallpaperBitmap.isRecycled()) wallpaperBitmap.recycle();
+                wallpaperBitmap = null;
                 renderThread.quitSafely();
             });
             super.onDestroy();
@@ -165,6 +176,7 @@ public final class WeatherWallpaperService extends WallpaperService {
                 int width = surfaceWidth;
                 int height = surfaceHeight;
                 boolean gpuDrawn = false;
+                Bitmap wallpaper = loadWallpaperBitmap();
                 if (width > 0 && height > 0) {
                     float horizon = height * .685f;
                     float driftX = (pageOffset - .5f) * width * .045f;
@@ -181,7 +193,7 @@ public final class WeatherWallpaperService extends WallpaperService {
                     gpuDrawn = glScene.draw(holder.getSurface(), width, height, now,
                             SystemClock.uptimeMillis(), sunX / width, 1f - sunY / height,
                             moonX / width, 1f - moonY / height,
-                            (float) solarAltitude, currentScene, fromScene, sceneMix, pageOffset);
+                            (float) solarAltitude, currentScene, fromScene, sceneMix, pageOffset, wallpaper);
                 }
 
                 if (!gpuDrawn) {
@@ -194,7 +206,10 @@ public final class WeatherWallpaperService extends WallpaperService {
                     } else {
                         canvas = holder.lockCanvas();
                     }
-                    if (canvas != null) drawLandscape(canvas, now);
+                    if (canvas != null) {
+                        if (wallpaper != null) drawWallpaperFallback(canvas, now, wallpaper);
+                        else drawLandscape(canvas, now);
+                    }
                 }
             } catch (RuntimeException ignored) {
                 // The home screen may briefly recreate its wallpaper surface during rotation.
@@ -294,6 +309,89 @@ public final class WeatherWallpaperService extends WallpaperService {
                 sceneIndex = nextScene;
                 sceneTransitionStarted = now;
             }
+        }
+
+        private Bitmap loadWallpaperBitmap() {
+            if (wallpaperBitmap != null || wallpaperLoadAttempted) return wallpaperBitmap;
+            wallpaperLoadAttempted = true;
+            try {
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inScaled = false;
+                options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                wallpaperBitmap = BitmapFactory.decodeResource(
+                        WeatherWallpaperService.this.getResources(), R.drawable.wallpaper, options);
+            } catch (RuntimeException ignored) {
+                wallpaperBitmap = null;
+            }
+            return wallpaperBitmap;
+        }
+
+        private void drawWallpaperFallback(Canvas canvas, long now, Bitmap wallpaper) {
+            float width = canvas.getWidth();
+            float height = canvas.getHeight();
+            if (width <= 0f || height <= 0f) return;
+            int currentScene = sceneIndex < 0 ? 3 : sceneIndex;
+            int fromScene = previousSceneIndex >= 0 ? previousSceneIndex : currentScene;
+            float sceneMix = previousSceneIndex >= 0
+                    ? smoothstep(0f, (float) SCENE_CROSSFADE_MS, now - sceneTransitionStarted) : 1f;
+            if (fromScene != currentScene && sceneMix < 1f) {
+                drawWallpaperPanel(canvas, wallpaper, fromScene, 1f - sceneMix, width, height, now);
+                drawWallpaperPanel(canvas, wallpaper, currentScene, sceneMix, width, height, now);
+            } else {
+                drawWallpaperPanel(canvas, wallpaper, currentScene, 1f, width, height, now);
+            }
+            drawWallpaperWaterShimmer(canvas, width, height, now, currentScene);
+        }
+
+        private void drawWallpaperPanel(Canvas canvas, Bitmap wallpaper, int scene, float alpha,
+                                        float width, float height, long now) {
+            int panelLeft = scene * wallpaper.getWidth() / 4;
+            int panelRight = (scene + 1) * wallpaper.getWidth() / 4;
+            float panelWidth = panelRight - panelLeft;
+            float panelHeight = wallpaper.getHeight();
+            if (panelWidth <= 0f || panelHeight <= 0f) return;
+            float targetAspect = width / height;
+            float cropWidth = panelWidth;
+            float cropHeight = panelHeight;
+            if (panelWidth / panelHeight > targetAspect) cropWidth = panelHeight * targetAspect;
+            else cropHeight = panelWidth / targetAspect;
+            cropWidth /= 1.035f;
+            cropHeight /= 1.035f;
+            float spareX = Math.max(0f, panelWidth - cropWidth);
+            float spareY = Math.max(0f, panelHeight - cropHeight);
+            float panX = spareX * (.5f + (pageOffset - .5f) * .34f
+                    + .12f * (float) Math.sin(now * .000055f));
+            float panY = spareY * (.5f + .14f * (float) Math.cos(now * .000043f));
+            int left = panelLeft + Math.round(clamp(panX, 0f, spareX));
+            int top = Math.round(clamp(panY, 0f, spareY));
+            int right = Math.min(panelRight, left + Math.max(1, Math.round(cropWidth)));
+            int bottom = Math.min(wallpaper.getHeight(), top + Math.max(1, Math.round(cropHeight)));
+            wallpaperSource.set(left, top, right, bottom);
+            float overscanX = width * .012f;
+            float overscanY = height * .012f;
+            wallpaperDestination.set(-overscanX, -overscanY, width + overscanX, height + overscanY);
+            wallpaperPaint.setAlpha(Math.round(clamp(alpha, 0f, 1f) * 255f));
+            canvas.drawBitmap(wallpaper, wallpaperSource, wallpaperDestination, wallpaperPaint);
+            wallpaperPaint.setAlpha(255);
+        }
+
+        private void drawWallpaperWaterShimmer(Canvas canvas, float width, float height,
+                                               long now, int scene) {
+            float intensity = scene == 3 ? .55f : scene == 2 ? .8f : .5f;
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            for (int i = 0; i < 12; i++) {
+                float phase = now * .001f + i * 1.73f;
+                float y = height * (.805f + i * .014f);
+                float center = width * (.5f + .17f * (float) Math.sin(i * 2.1f + now * .00018f));
+                float length = width * (.018f + .015f * (.5f + .5f * (float) Math.sin(phase)));
+                int alpha = (int) ((4f + 9f * (.5f + .5f * (float) Math.sin(phase))) * intensity);
+                paint.setColor(Color.argb(alpha, scene == 3 ? 201 : 255, scene == 3 ? 218 : 225, 218));
+                paint.setStrokeWidth(Math.max(1f, height * .0008f));
+                canvas.drawLine(center - length, y, center + length, y, paint);
+            }
+            paint.setStyle(Paint.Style.FILL);
         }
 
         private void drawLandscape(Canvas canvas, long now) {
