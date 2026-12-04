@@ -47,6 +47,7 @@ public final class WeatherWallpaperService extends WallpaperService {
 
         private final HandlerThread renderThread = new HandlerThread("ARWeatherWallpaper");
         private final Handler handler;
+        private final WeatherGlScene glScene = new WeatherGlScene();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path ridgePath = new Path();
         private final float[] starX = new float[STAR_COUNT];
@@ -81,6 +82,8 @@ public final class WeatherWallpaperService extends WallpaperService {
         private int slowFrameCount;
         private int fastFrameCount;
         private volatile float pageOffset = .5f;
+        private volatile int surfaceWidth;
+        private volatile int surfaceHeight;
 
         SceneEngine() {
             renderThread.start();
@@ -106,7 +109,17 @@ public final class WeatherWallpaperService extends WallpaperService {
         @Override
         public void onSurfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             super.onSurfaceChanged(holder, format, width, height);
+            surfaceWidth = width;
+            surfaceHeight = height;
+            glScene.markSurfaceChanged();
             if (visible) handler.post(this);
+        }
+
+        @Override
+        public void onSurfaceDestroyed(SurfaceHolder holder) {
+            handler.removeCallbacks(this);
+            handler.post(glScene::releaseSurface);
+            super.onSurfaceDestroyed(holder);
         }
 
         @Override
@@ -122,7 +135,10 @@ public final class WeatherWallpaperService extends WallpaperService {
             destroyed = true;
             visible = false;
             handler.removeCallbacks(this);
-            renderThread.quitSafely();
+            handler.post(() -> {
+                glScene.release();
+                renderThread.quitSafely();
+            });
             super.onDestroy();
         }
 
@@ -138,24 +154,47 @@ public final class WeatherWallpaperService extends WallpaperService {
             Canvas canvas = null;
             long frameStarted = SystemClock.uptimeMillis();
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    try {
-                        canvas = holder.lockHardwareCanvas();
-                    } catch (RuntimeException unavailable) {
+                long now = System.currentTimeMillis();
+                refreshLocation(now);
+                if (now - lastSolarUpdate >= 1000L) {
+                    updateSolarPosition(now);
+                    updateSceneIndex(now);
+                    lastSolarUpdate = now;
+                }
+
+                int width = surfaceWidth;
+                int height = surfaceHeight;
+                boolean gpuDrawn = false;
+                if (width > 0 && height > 0) {
+                    float horizon = height * .685f;
+                    float driftX = (pageOffset - .5f) * width * .045f;
+                    float sunX = width * (.5f + .465f * (float) Math.sin(hourAngle)) - driftX;
+                    float sunY = horizon - (float) solarAltitude * height * .0074f;
+                    float moonX = width * (.5f - .43f * (float) Math.sin(hourAngle)) - driftX;
+                    float moonElevation = clamp((float) (-solarAltitude * .72 + 8.0), 8f, 72f);
+                    float moonY = horizon - moonElevation * height * .0065f;
+                    int currentScene = sceneIndex < 0 ? 3 : sceneIndex;
+                    int fromScene = previousSceneIndex >= 0 ? previousSceneIndex : currentScene;
+                    float sceneMix = previousSceneIndex >= 0
+                            ? smoothstep(0f, (float) SCENE_CROSSFADE_MS,
+                                    now - sceneTransitionStarted) : 1f;
+                    gpuDrawn = glScene.draw(holder.getSurface(), width, height, now,
+                            SystemClock.uptimeMillis(), sunX / width, 1f - sunY / height,
+                            moonX / width, 1f - moonY / height,
+                            (float) solarAltitude, currentScene, fromScene, sceneMix, pageOffset);
+                }
+
+                if (!gpuDrawn) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        try {
+                            canvas = holder.lockHardwareCanvas();
+                        } catch (RuntimeException unavailable) {
+                            canvas = holder.lockCanvas();
+                        }
+                    } else {
                         canvas = holder.lockCanvas();
                     }
-                } else {
-                    canvas = holder.lockCanvas();
-                }
-                if (canvas != null) {
-                    long now = System.currentTimeMillis();
-                    refreshLocation(now);
-                    if (now - lastSolarUpdate >= 1000L) {
-                        updateSolarPosition(now);
-                        updateSceneIndex(now);
-                        lastSolarUpdate = now;
-                    }
-                    drawLandscape(canvas, now);
+                    if (canvas != null) drawLandscape(canvas, now);
                 }
             } catch (RuntimeException ignored) {
                 // The home screen may briefly recreate its wallpaper surface during rotation.
