@@ -9,6 +9,8 @@ import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Build;
+import android.os.SystemClock;
 import android.service.wallpaper.WallpaperService;
 import android.content.SharedPreferences;
 import android.view.SurfaceHolder;
@@ -24,7 +26,9 @@ public final class WeatherWallpaperService extends WallpaperService {
     }
 
     private final class SceneEngine extends Engine implements Runnable {
-        private static final long FRAME_DELAY_MS = 42L;
+        private static final long FAST_FRAME_MS = 16L;
+        private static final long MEDIUM_FRAME_MS = 20L;
+        private static final long SAFE_FRAME_MS = 33L;
         private static final int STAR_COUNT = 110;
         private final float[] BACK_RIDGE = {
                 0f, .62f, .13f, .48f, .27f, .60f, .43f, .42f,
@@ -55,6 +59,19 @@ public final class WeatherWallpaperService extends WallpaperService {
         private double hourAngle;
         private long lastPreferenceRead;
         private long lastSolarUpdate;
+        private long lastShaderUpdate;
+        private int shaderWidth;
+        private int shaderHeight;
+        private Shader skyShader;
+        private Shader waterShader;
+        private Shader twilightShader;
+        private Shader sunGlowShader;
+        private Shader sunDiskShader;
+        private Shader moonGlowShader;
+        private Shader waterGlowShader;
+        private long frameDelayMs = FAST_FRAME_MS;
+        private int slowFrameCount;
+        private int fastFrameCount;
         private volatile float pageOffset = .5f;
 
         SceneEngine() {
@@ -111,8 +128,17 @@ public final class WeatherWallpaperService extends WallpaperService {
             if (!visible || destroyed) return;
             SurfaceHolder holder = getSurfaceHolder();
             Canvas canvas = null;
+            long frameStarted = SystemClock.uptimeMillis();
             try {
-                canvas = holder.lockCanvas();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        canvas = holder.lockHardwareCanvas();
+                    } catch (RuntimeException unavailable) {
+                        canvas = holder.lockCanvas();
+                    }
+                } else {
+                    canvas = holder.lockCanvas();
+                }
                 if (canvas != null) {
                     long now = System.currentTimeMillis();
                     refreshLocation(now);
@@ -133,7 +159,35 @@ public final class WeatherWallpaperService extends WallpaperService {
                     }
                 }
             }
-            if (visible && !destroyed) handler.postDelayed(this, FRAME_DELAY_MS);
+            long frameTime = SystemClock.uptimeMillis() - frameStarted;
+            adaptFrameRate(frameTime);
+            if (visible && !destroyed) {
+                handler.postDelayed(this, Math.max(0L, frameDelayMs - frameTime));
+            }
+        }
+
+        private void adaptFrameRate(long frameTimeMs) {
+            long slowThreshold = frameDelayMs == FAST_FRAME_MS ? 22L
+                    : frameDelayMs == MEDIUM_FRAME_MS ? 29L : 36L;
+            if (frameTimeMs >= slowThreshold) {
+                slowFrameCount++;
+                fastFrameCount = 0;
+                if (slowFrameCount >= 10) {
+                    frameDelayMs = frameDelayMs == FAST_FRAME_MS ? MEDIUM_FRAME_MS : SAFE_FRAME_MS;
+                    slowFrameCount = 0;
+                }
+            } else {
+                slowFrameCount = Math.max(0, slowFrameCount - 1);
+                if (frameTimeMs <= 12L) {
+                    fastFrameCount++;
+                    if (frameDelayMs != FAST_FRAME_MS && fastFrameCount >= 90) {
+                        frameDelayMs = FAST_FRAME_MS;
+                        fastFrameCount = 0;
+                    }
+                } else {
+                    fastFrameCount = 0;
+                }
+            }
         }
 
         private void refreshLocation(long now) {
@@ -189,15 +243,16 @@ public final class WeatherWallpaperService extends WallpaperService {
             float moonElevation = clamp(-altitude * .72f + 8f, 8f, 72f);
             float moonY = horizon - moonElevation * height * .0065f;
 
-            int top = blendColor(Color.rgb(7, 17, 35), Color.rgb(69, 139, 194), daylight);
-            int middle = blendColor(Color.rgb(25, 43, 69), Color.rgb(137, 189, 215), daylight);
-            int lowerSky = blendColor(Color.rgb(69, 70, 94), Color.rgb(225, 210, 178), daylight);
-            int distant = blendColor(Color.rgb(83, 76, 98), Color.rgb(237, 221, 192), daylight);
+            if (now - lastShaderUpdate >= 1000L || width != shaderWidth || height != shaderHeight) {
+                prepareShaders(width, height, daylight, night, altitude,
+                        horizon, sunX, sunY, moonX, moonY);
+                lastShaderUpdate = now;
+                shaderWidth = (int) width;
+                shaderHeight = (int) height;
+            }
 
             paint.setStyle(Paint.Style.FILL);
-            paint.setShader(new LinearGradient(0f, 0f, 0f, height,
-                    new int[] { top, middle, lowerSky, distant },
-                    new float[] { 0f, .48f, .72f, 1f }, Shader.TileMode.CLAMP));
+            paint.setShader(skyShader);
             canvas.drawRect(0f, 0f, width, height, paint);
             paint.setShader(null);
 
@@ -211,13 +266,52 @@ public final class WeatherWallpaperService extends WallpaperService {
             drawForeground(canvas, width, height, daylight, night, driftX);
         }
 
+        private void prepareShaders(float width, float height, float daylight, float night,
+                                    float altitude, float horizon, float sunX, float sunY,
+                                    float moonX, float moonY) {
+            int top = blendColor(Color.rgb(7, 17, 35), Color.rgb(69, 139, 194), daylight);
+            int middle = blendColor(Color.rgb(25, 43, 69), Color.rgb(137, 189, 215), daylight);
+            int lowerSky = blendColor(Color.rgb(69, 70, 94), Color.rgb(225, 210, 178), daylight);
+            int distant = blendColor(Color.rgb(83, 76, 98), Color.rgb(237, 221, 192), daylight);
+            skyShader = new LinearGradient(0f, 0f, 0f, height,
+                    new int[] { top, middle, lowerSky, distant },
+                    new float[] { 0f, .48f, .72f, 1f }, Shader.TileMode.CLAMP);
+
+            int waterTop = blendColor(Color.rgb(38, 59, 82), Color.rgb(161, 187, 184), daylight);
+            int waterBottom = blendColor(Color.rgb(12, 27, 47), Color.rgb(36, 83, 91), daylight);
+            waterShader = new LinearGradient(0f, height * .69f, 0f, height,
+                    waterTop, waterBottom, Shader.TileMode.CLAMP);
+            float glow = 1f - smoothstep(1f, 19f, Math.abs(altitude));
+            twilightShader = glow <= .01f ? null : new RadialGradient(sunX, horizon,
+                    Math.max(width, height) * .55f, Color.argb((int) (105f * glow), 255, 164, 126),
+                    Color.TRANSPARENT, Shader.TileMode.CLAMP);
+
+            float radius = Math.min(width, height) * .045f;
+            float sunVisibility = 1f - smoothstep(1f, 8f, -altitude);
+            int sunGlow = Color.argb((int) (70f * sunVisibility), 255, 198, 134);
+            sunGlowShader = new RadialGradient(sunX, sunY, radius * 4.2f,
+                    new int[] { sunGlow, Color.argb(20, 255, 202, 144), Color.TRANSPARENT },
+                    new float[] { 0f, .36f, 1f }, Shader.TileMode.CLAMP);
+            sunDiskShader = new RadialGradient(sunX - radius * .28f, sunY - radius * .34f,
+                    radius * .04f, sunX, sunY, radius,
+                    new int[] { Color.rgb(255, 249, 231), Color.rgb(255, 231, 184), Color.rgb(246, 189, 132) },
+                    new float[] { 0f, .48f, 1f }, Shader.TileMode.CLAMP);
+
+            float moonRadius = Math.min(width, height) * .028f;
+            moonGlowShader = new RadialGradient(moonX, moonY, moonRadius * 3.2f,
+                    new int[] { Color.argb((int) (62f * night), 179, 211, 255), Color.TRANSPARENT },
+                    new float[] { 0f, 1f }, Shader.TileMode.CLAMP);
+            float reflectionX = daylight > .34f ? sunX : moonX;
+            float reflection = Math.max(.13f, daylight * .46f + night * .18f);
+            waterGlowShader = new RadialGradient(reflectionX, height * .73f,
+                    width * .34f, Color.argb((int) (55f * reflection), 250, 216, 169),
+                    Color.TRANSPARENT, Shader.TileMode.CLAMP);
+        }
+
         private void drawTwilight(Canvas canvas, float width, float height, float sunX,
                                   float horizon, float altitude) {
-            float glow = 1f - smoothstep(1f, 19f, Math.abs(altitude));
-            if (glow <= .01f) return;
-            int color = Color.argb((int) (105f * glow), 255, 164, 126);
-            paint.setShader(new RadialGradient(sunX, horizon, Math.max(width, height) * .55f,
-                    color, Color.TRANSPARENT, Shader.TileMode.CLAMP));
+            if (twilightShader == null) return;
+            paint.setShader(twilightShader);
             canvas.drawRect(0f, 0f, width, height, paint);
             paint.setShader(null);
         }
@@ -237,23 +331,19 @@ public final class WeatherWallpaperService extends WallpaperService {
                              float altitude) {
             float radius = Math.min(width, height) * .045f;
             float visibility = 1f - smoothstep(1f, 8f, -altitude);
-            int glow = Color.argb((int) (70f * visibility), 255, 198, 134);
-            paint.setShader(new RadialGradient(x, y, radius * 4.2f,
-                    new int[] { glow, Color.argb(20, 255, 202, 144), Color.TRANSPARENT },
-                    new float[] { 0f, .36f, 1f }, Shader.TileMode.CLAMP));
+            paint.setShader(sunGlowShader);
             canvas.drawCircle(x, y, radius * 4.2f, paint);
             paint.setShader(null);
             paint.setColor(Color.argb((int) (245f * visibility), 255, 221, 166));
             canvas.drawCircle(x, y, radius, paint);
-            paint.setColor(Color.argb((int) (255f * visibility), 255, 239, 204));
-            canvas.drawCircle(x - radius * .13f, y - radius * .15f, radius * .68f, paint);
+            paint.setShader(sunDiskShader);
+            canvas.drawCircle(x, y, radius * .68f, paint);
+            paint.setShader(null);
         }
 
         private void drawMoon(Canvas canvas, float x, float y, float width, float height, float night) {
             float radius = Math.min(width, height) * .028f;
-            paint.setShader(new RadialGradient(x, y, radius * 3.2f,
-                    new int[] { Color.argb((int) (62f * night), 179, 211, 255), Color.TRANSPARENT },
-                    new float[] { 0f, 1f }, Shader.TileMode.CLAMP));
+            paint.setShader(moonGlowShader);
             canvas.drawCircle(x, y, radius * 3.2f, paint);
             paint.setShader(null);
             paint.setColor(Color.argb((int) (225f * night), 217, 230, 242));
@@ -340,18 +430,13 @@ public final class WeatherWallpaperService extends WallpaperService {
         private void drawLake(Canvas canvas, float width, float height,
                               float sunX, float moonX, float daylight, float night, long now) {
             float lakeTop = height * .69f;
-            int waterTop = blendColor(Color.rgb(38, 59, 82), Color.rgb(161, 187, 184), daylight);
-            int waterBottom = blendColor(Color.rgb(12, 27, 47), Color.rgb(36, 83, 91), daylight);
-            paint.setShader(new LinearGradient(0f, lakeTop, 0f, height,
-                    waterTop, waterBottom, Shader.TileMode.CLAMP));
+            paint.setShader(waterShader);
             canvas.drawRect(0f, lakeTop, width, height, paint);
             paint.setShader(null);
 
             float reflectionX = daylight > .34f ? sunX : moonX;
             float reflection = Math.max(.13f, daylight * .46f + night * .18f);
-            paint.setShader(new RadialGradient(reflectionX, lakeTop + height * .04f,
-                    width * .34f, Color.argb((int) (55f * reflection), 250, 216, 169),
-                    Color.TRANSPARENT, Shader.TileMode.CLAMP));
+            paint.setShader(waterGlowShader);
             canvas.drawRect(0f, lakeTop, width, height * .92f, paint);
             paint.setShader(null);
 

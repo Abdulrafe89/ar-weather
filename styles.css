@@ -607,3 +607,8 @@ to{opacity:1;transform:translateY(0)}
 @keyframes launch-progress{to{transform:translateX(350%)}}
 @keyframes launch-failsafe{to{opacity:0;visibility:hidden;pointer-events:none}}
 @media(prefers-reduced-motion:reduce){.launch-emblem:before,.launch-emblem:after,.launch-emblem img,.launch-orbit,.launch-progress i{animation:none}.launch-progress i{left:0;width:100%;opacity:.55}.launch-screen{transition-duration:.2s}}
+
+@media(max-width:760px){
+  .glass-panel{backdrop-filter:blur(13px) saturate(1.08);-webkit-backdrop-filter:blur(13px) saturate(1.08)}
+  .map-controls button,.radar-location{backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+}

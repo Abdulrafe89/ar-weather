@@ -14,6 +14,8 @@
   const DAILY_FIELDS = 'weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant';
   const isLowMemory = (navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
   const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const isMobileGPU = window.matchMedia('(max-width: 760px)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const sunRayGeometry = Array.from({ length: 12 }, (_, i) => { const angle = Math.PI * 2 * i / 12; return { x: Math.cos(angle), y: Math.sin(angle), length: i % 2 ? 1.62 : 1.72 }; });
 
   const state = {
     location: null,
@@ -42,7 +44,8 @@
     tileCache: new Map(),
     mapSize: { width: 0, height: 0, dpr: 1 },
     radarFetchTime: 0,
-    sky: { particles: [], clouds: [], raf: 0, frame: 0, last: 0, slowFrames: 0, quality: isLowMemory ? 0.62 : 1, type: 'empty', night: false, lastLightning: 0, lightningUntil: 0 }
+    mapDrawRaf: 0,
+    sky: { particles: [], clouds: [], raf: 0, frame: 0, last: 0, slowFrames: 0, quality: isLowMemory ? 0.62 : 1, type: 'empty', night: false, lastLightning: 0, lightningUntil: 0, context: null, width: 0, height: 0, dpr: 1, palette: null, backgroundGradient: null, atmosphericGradient: null, horizonBackGradient: null, horizonFrontGradient: null, sunGlowGradient: null, sunDiskGradient: null, moonGlowGradient: null, fogTexture: null }
   };
 
   try {
@@ -745,7 +748,10 @@
       if (touchY !== null && state.location && event.changedTouches[0].clientY - touchY > 105 && window.scrollY <= 0) loadWeather(state.location);
       touchY = null;
     }, { passive: true });
-    window.addEventListener('resize', () => { if (state.view === 'map') resizeMap(); });
+    window.addEventListener('resize', () => {
+      if (state.weather) skySetup();
+      if (state.view === 'map') resizeMap();
+    }, { passive: true });
     window.addEventListener('online', () => { document.body.classList.remove('offline'); if (state.location) loadWeather(state.location, { silent: true }); });
     window.addEventListener('offline', () => document.body.classList.add('offline'));
     document.addEventListener('visibilitychange', () => {
@@ -760,28 +766,92 @@
   }
 
   // Procedural sky: restrained canvas layers keep the scene atmospheric on mobile GPUs.
+  function skyDpr() {
+    const cap = isLowMemory ? 0.95 : isMobileGPU ? 1.15 : 1.35;
+    return Math.min(window.devicePixelRatio || 1, cap);
+  }
   function skySetup() {
     const canvas = $('#skyCanvas');
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const width = Math.max(1, rect.width), height = Math.max(1, rect.height);
+    const dpr = skyDpr();
+    const pixelWidth = Math.floor(width * dpr), pixelHeight = Math.floor(height * dpr);
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    state.sky.context = ctx;
+    state.sky.width = width;
+    state.sky.height = height;
+    state.sky.dpr = dpr;
+
     const type = state.sky.type;
-    const base = type === 'storm' ? 28 : type === 'rain' ? 42 : type === 'snow' ? 50 : type === 'cloudy' ? 45 : type === 'fog' ? 26 : 18;
+    const base = type === 'storm' ? 28 : type === 'rain' ? 42 : type === 'snow' ? 50 : type === 'cloudy' ? 45 : type === 'fog' ? 20 : 18;
     const cover = numberOrNull(state.weather?.current?.cloud_cover) ?? 35;
     const coverageScale = type === 'sunny' ? .18 + cover / 100 * 1.4 : type === 'cloudy' || type === 'fog' ? .55 + cover / 200 : .48 + cover / 220;
-    const cloudCount = Math.round(base * coverageScale * state.sky.quality);
+    const complexity = isMobileGPU ? .68 : 1;
+    const cloudCount = Math.round(base * coverageScale * state.sky.quality * complexity);
     state.sky.clouds = Array.from({ length: cloudCount }, (_, i) => ({ x: Math.random() * width, y: height * (.14 + Math.random() * .52), scale: .55 + Math.random() * 1.9, speed: (.012 + Math.random() * .035) * (i % 2 ? 1 : -1), alpha: .025 + Math.random() * .09, layer: Math.random() }));
-    const particleCount = Math.round(({ rain: 145, storm: 175, snow: 82, fog: 29, sunny: 20, cloudy: 15 }[type] || 13) * state.sky.quality);
+    const mobileParticleScale = isMobileGPU ? .68 : 1;
+    const particleCount = Math.round(({ rain: 115, storm: 135, snow: 58, fog: 14, sunny: 12, cloudy: 10 }[type] || 10) * state.sky.quality * mobileParticleScale);
     state.sky.particles = Array.from({ length: particleCount }, () => ({ x: Math.random() * width, y: Math.random() * height, speed: .5 + Math.random() * 2.2, size: .6 + Math.random() * 2.2, drift: (Math.random() - .5) * 1.4, length: 7 + Math.random() * 20, phase: Math.random() * Math.PI * 2, alpha: .14 + Math.random() * .4 }));
-    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
-    if (ctx) {
-      const dpr = Math.min(window.devicePixelRatio || 1, isLowMemory ? 1 : 1.35);
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = '#17273b';
-      ctx.fillRect(0, 0, width, height);
+
+    state.sky.palette = skyPalette();
+    state.sky.backgroundGradient = ctx.createLinearGradient(0, 0, 0, height);
+    state.sky.backgroundGradient.addColorStop(0, state.sky.palette[0]);
+    state.sky.backgroundGradient.addColorStop(.56, state.sky.palette[1]);
+    state.sky.backgroundGradient.addColorStop(1, state.sky.palette[2]);
+    state.sky.atmosphericGradient = ctx.createLinearGradient(0, height * .36, 0, height);
+    state.sky.atmosphericGradient.addColorStop(0, 'rgba(255,226,188,0)');
+    state.sky.atmosphericGradient.addColorStop(.69, state.sky.night ? 'rgba(145,158,214,.06)' : 'rgba(255,227,200,.11)');
+    state.sky.atmosphericGradient.addColorStop(1, state.sky.night ? 'rgba(13,22,44,.32)' : 'rgba(54,65,73,.25)');
+    const horizonY = height * .82;
+    const snow = type === 'snow';
+    state.sky.horizonBackGradient = ctx.createLinearGradient(0, horizonY - 80, 0, height);
+    state.sky.horizonBackGradient.addColorStop(0, snow ? '#c5d9e5' : state.sky.night ? '#465574' : '#8599a3');
+    state.sky.horizonBackGradient.addColorStop(1, snow ? '#8099a9' : state.sky.night ? '#131d34' : '#314353');
+    state.sky.horizonFrontGradient = snow ? '#d9e6ec' : state.sky.night ? '#10192b' : '#283d4a';
+    const dayPhase = mapDaylight();
+    const sunX = width * (.07 + dayPhase * .86), sunY = height * (.52 - Math.sin(dayPhase * Math.PI) * .42);
+    const sunRadius = Math.max(29, Math.min(58, window.innerWidth * .055));
+    state.sky.sunGlowGradient = ctx.createRadialGradient(sunX, sunY, sunRadius * .1, sunX, sunY, sunRadius * 3.8);
+    state.sky.sunGlowGradient.addColorStop(0, type === 'sunny' ? 'rgba(255,224,173,.36)' : 'rgba(255,221,171,.18)');
+    state.sky.sunGlowGradient.addColorStop(.4, 'rgba(255,209,157,.08)');
+    state.sky.sunGlowGradient.addColorStop(1, 'rgba(255,209,157,0)');
+    state.sky.sunDiskGradient = ctx.createRadialGradient(sunX - sunRadius * .28, sunY - sunRadius * .34, sunRadius * .04, sunX, sunY, sunRadius);
+    state.sky.sunDiskGradient.addColorStop(0, '#fff9e7');
+    state.sky.sunDiskGradient.addColorStop(.48, '#ffe7b8');
+    state.sky.sunDiskGradient.addColorStop(1, '#f6bd84');
+    const moonX = width * .77, moonY = height * .22;
+    const moonRadius = Math.max(22, Math.min(43, width * .04));
+    state.sky.moonGlowGradient = ctx.createRadialGradient(moonX, moonY, 2, moonX, moonY, moonRadius * 3.3);
+    state.sky.moonGlowGradient.addColorStop(0, 'rgba(202,217,255,.24)');
+    state.sky.moonGlowGradient.addColorStop(1, 'rgba(172,191,255,0)');
+    for (const cloud of state.sky.clouds) {
+      const scale = cloud.scale * (width < 600 ? .8 : 1.25);
+      const cloudHeight = 27 * scale;
+      const storm = type === 'storm', night = state.sky.night;
+      cloud.gradient = ctx.createLinearGradient(0, cloud.y - cloudHeight, 0, cloud.y + cloudHeight);
+      cloud.gradient.addColorStop(0, storm ? `rgba(146,157,187,${cloud.alpha * .9})` : night ? `rgba(164,183,220,${cloud.alpha})` : `rgba(244,246,241,${cloud.alpha})`);
+      cloud.gradient.addColorStop(1, storm ? `rgba(57,70,97,${cloud.alpha * 2.6})` : night ? `rgba(84,105,148,${cloud.alpha * 1.9})` : `rgba(137,164,188,${cloud.alpha * 1.8})`);
     }
+    state.sky.fogTexture = null;
+    if (type === 'fog') {
+      const fogCanvas = document.createElement('canvas');
+      fogCanvas.width = 128; fogCanvas.height = 80;
+      const fogContext = fogCanvas.getContext('2d');
+      if (fogContext) {
+        const fog = fogContext.createRadialGradient(64, 40, 4, 64, 40, 64);
+        fog.addColorStop(0, 'rgba(235,239,236,.075)'); fog.addColorStop(1, 'rgba(235,239,236,0)');
+        fogContext.fillStyle = fog; fogContext.fillRect(0, 0, 128, 80);
+        state.sky.fogTexture = fogCanvas;
+      }
+    }
+
+    ctx.fillStyle = '#17273b';
+    ctx.fillRect(0, 0, width, height);
     cancelAnimationFrame(state.sky.raf);
     state.sky.raf = 0;
     if (!prefersReducedMotion && !document.hidden) skyAnimate();
@@ -807,29 +877,22 @@
     return Math.max(0, Math.min(1, (minute - rise) / Math.max(1, set - rise)));
   }
   function skyFrame(time, staticOnly = false) {
-    const canvas = $('#skyCanvas');
-    const ctx = canvas?.getContext('2d', { alpha: false, desynchronized: true });
+    const ctx = state.sky.context;
     if (!ctx) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, isLowMemory ? 1 : 1.35);
-    const width = canvas.width / dpr, height = canvas.height / dpr;
+    const width = state.sky.width, height = state.sky.height;
     if (!width || !height) return;
     const elapsed = state.sky.last ? Math.min(60, time - state.sky.last) / 16.67 : 1;
     state.sky.last = time;
-    const palette = skyPalette();
-    const gradient = ctx.createLinearGradient(0, 0, 0, height);
-    gradient.addColorStop(0, palette[0]); gradient.addColorStop(.56, palette[1]); gradient.addColorStop(1, palette[2]);
-    ctx.fillStyle = gradient; ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = state.sky.backgroundGradient;
+    ctx.fillRect(0, 0, width, height);
     const isNight = state.sky.night;
     const dayPhase = mapDaylight();
     const sunX = width * (.07 + dayPhase * .86);
     const sunY = height * (.52 - Math.sin(dayPhase * Math.PI) * .42);
     if (isNight) drawStars(ctx, width, height, time);
     else if (state.sky.type !== 'storm' && state.sky.type !== 'fog') drawSun(ctx, sunX, sunY, time, state.sky.type);
-    const atmospheric = ctx.createLinearGradient(0, height * .36, 0, height);
-    atmospheric.addColorStop(0, 'rgba(255,226,188,0)');
-    atmospheric.addColorStop(.69, isNight ? 'rgba(145,158,214,.06)' : 'rgba(255,227,200,.11)');
-    atmospheric.addColorStop(1, isNight ? 'rgba(13,22,44,.32)' : 'rgba(54,65,73,.25)');
-    ctx.fillStyle = atmospheric; ctx.fillRect(0, height * .3, width, height * .7);
+    ctx.fillStyle = state.sky.atmosphericGradient;
+    ctx.fillRect(0, height * .3, width, height * .7);
     if (state.sky.type !== 'sunny' || Number(state.weather?.current?.cloud_cover || 0) > 25) drawClouds(ctx, width, height, elapsed);
     drawHorizon(ctx, width, height);
     drawParticles(ctx, width, height, elapsed, time);
@@ -840,37 +903,33 @@
   function drawSun(ctx, x, y, time, type) {
     const radius = Math.max(29, Math.min(58, window.innerWidth * .055));
     const pulse = 1 + Math.sin(time * .0003) * .015;
-    const glow = ctx.createRadialGradient(x, y, radius * .1, x, y, radius * 3.8);
-    glow.addColorStop(0, type === 'sunny' ? 'rgba(255,224,173,.36)' : 'rgba(255,221,171,.18)');
-    glow.addColorStop(.4, 'rgba(255,209,157,.08)'); glow.addColorStop(1, 'rgba(255,209,157,0)');
-    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, radius * 3.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = state.sky.sunGlowGradient;
+    ctx.beginPath(); ctx.arc(x, y, radius * 3.8, 0, Math.PI * 2); ctx.fill();
     ctx.save(); ctx.translate(x, y); ctx.rotate(time * .000025);
-    const rayCount = 17;
-    for (let i = 0; i < rayCount; i++) {
-      const angle = (Math.PI * 2 * i) / rayCount;
+    for (let i = 0; i < sunRayGeometry.length; i++) {
+      const ray = sunRayGeometry[i];
+      const rayLength = radius * (ray.length + Math.sin(time * .0008 + i) * .035);
       ctx.strokeStyle = `rgba(255,232,197,${.07 + Math.sin(time * .0007 + i) * .025})`;
       ctx.lineWidth = i % 2 ? 1 : 1.5;
-      ctx.beginPath(); ctx.moveTo(Math.cos(angle) * radius * 1.23, Math.sin(angle) * radius * 1.23); ctx.lineTo(Math.cos(angle) * radius * (1.66 + Math.sin(time * .0008 + i) * .05), Math.sin(angle) * radius * (1.66 + Math.sin(time * .0008 + i) * .05)); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ray.x * radius * 1.23, ray.y * radius * 1.23); ctx.lineTo(ray.x * rayLength, ray.y * rayLength); ctx.stroke();
     }
     ctx.restore();
-    const disk = ctx.createRadialGradient(x - radius * .28, y - radius * .34, radius * .04, x, y, radius * pulse);
-    disk.addColorStop(0, '#fff9e7'); disk.addColorStop(.48, '#ffe7b8'); disk.addColorStop(1, '#f6bd84');
-    ctx.fillStyle = disk; ctx.beginPath(); ctx.arc(x, y, radius * pulse, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = state.sky.sunDiskGradient;
+    ctx.beginPath(); ctx.arc(x, y, radius * pulse, 0, Math.PI * 2); ctx.fill();
   }
   function drawStars(ctx, width, height, time) {
     const amount = Math.round(94 * state.sky.quality);
+    const cloudCover = Number(state.weather?.current?.cloud_cover || 0) / 100;
     for (let i = 0; i < amount; i++) {
       const x = (i * 139.73) % width;
       const y = (i * 67.11) % (height * .68);
       const twinkle = .18 + (Math.sin(time * .0005 + i * 4) + 1) * .23;
-      const cloudCover = Number(state.weather?.current?.cloud_cover || 0) / 100;
       ctx.fillStyle = `rgba(225,235,255,${Math.max(.025, twinkle * (1 - cloudCover * .78))})`;
       ctx.beginPath(); ctx.arc(x, y, i % 11 === 0 ? 1.15 : .65, 0, Math.PI * 2); ctx.fill();
     }
     const moonX = width * .77, moonY = height * .22, r = Math.max(22, Math.min(43, width * .04));
-    const glow = ctx.createRadialGradient(moonX, moonY, 2, moonX, moonY, r * 3.3);
-    glow.addColorStop(0, 'rgba(202,217,255,.24)'); glow.addColorStop(1, 'rgba(172,191,255,0)');
-    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(moonX, moonY, r * 3.3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = state.sky.moonGlowGradient;
+    ctx.beginPath(); ctx.arc(moonX, moonY, r * 3.3, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#e1e8fb'; ctx.beginPath(); ctx.arc(moonX, moonY, r, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = 'rgba(117,134,181,.2)'; ctx.beginPath(); ctx.arc(moonX + r * .34, moonY - r * .19, r * .88, 0, Math.PI * 2); ctx.fill();
   }
@@ -884,11 +943,7 @@
       if (cloud.x < -240) cloud.x = width + 240;
       const scale = cloud.scale * (width < 600 ? .8 : 1.25);
       const x = cloud.x, y = cloud.y, w = 102 * scale, h = 27 * scale;
-      const storm = state.sky.type === 'storm', night = state.sky.night;
-      const gradient = ctx.createLinearGradient(0, y - h, 0, y + h);
-      gradient.addColorStop(0, storm ? `rgba(146,157,187,${cloud.alpha * .9})` : night ? `rgba(164,183,220,${cloud.alpha})` : `rgba(244,246,241,${cloud.alpha})`);
-      gradient.addColorStop(1, storm ? `rgba(57,70,97,${cloud.alpha * 2.6})` : night ? `rgba(84,105,148,${cloud.alpha * 1.9})` : `rgba(137,164,188,${cloud.alpha * 1.8})`);
-      ctx.fillStyle = gradient;
+      ctx.fillStyle = cloud.gradient;
       ctx.beginPath();
       ctx.ellipse(x, y, w * .62, h * .53, 0, 0, Math.PI * 2);
       ctx.ellipse(x - w * .28, y + h * .02, w * .3, h * .52, 0, 0, Math.PI * 2);
@@ -902,11 +957,9 @@
     ctx.save();
     const snow = state.sky.type === 'snow';
     ctx.globalAlpha = state.sky.type === 'sunny' ? .23 : .34;
-    const back = ctx.createLinearGradient(0, y - 80, 0, height);
-    back.addColorStop(0, snow ? '#c5d9e5' : state.sky.night ? '#465574' : '#8599a3'); back.addColorStop(1, snow ? '#8099a9' : state.sky.night ? '#131d34' : '#314353');
-    ctx.fillStyle = back; ctx.beginPath(); ctx.moveTo(0, y + 22); ctx.bezierCurveTo(width * .17, y - 74, width * .29, y + 35, width * .46, y - 35); ctx.bezierCurveTo(width * .61, y - 100, width * .75, y + 28, width, y - 42); ctx.lineTo(width, height); ctx.lineTo(0, height); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = state.sky.horizonBackGradient; ctx.beginPath(); ctx.moveTo(0, y + 22); ctx.bezierCurveTo(width * .17, y - 74, width * .29, y + 35, width * .46, y - 35); ctx.bezierCurveTo(width * .61, y - 100, width * .75, y + 28, width, y - 42); ctx.lineTo(width, height); ctx.lineTo(0, height); ctx.closePath(); ctx.fill();
     ctx.globalAlpha = .22;
-    ctx.fillStyle = snow ? '#d9e6ec' : state.sky.night ? '#10192b' : '#283d4a'; ctx.beginPath(); ctx.moveTo(0, y + 56); ctx.bezierCurveTo(width * .18, y + 9, width * .25, y + 76, width * .49, y + 26); ctx.bezierCurveTo(width * .66, y - 10, width * .8, y + 89, width, y + 20); ctx.lineTo(width, height); ctx.lineTo(0, height); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = state.sky.horizonFrontGradient; ctx.beginPath(); ctx.moveTo(0, y + 56); ctx.bezierCurveTo(width * .18, y + 9, width * .25, y + 76, width * .49, y + 26); ctx.bezierCurveTo(width * .66, y - 10, width * .8, y + 89, width, y + 20); ctx.lineTo(width, height); ctx.lineTo(0, height); ctx.closePath(); ctx.fill();
     ctx.restore();
   }
   function drawParticles(ctx, width, height, elapsed, time) {
@@ -947,9 +1000,7 @@
       for (const p of state.sky.particles) {
         p.x += p.speed * .45 * elapsed;
         if (p.x > width + 150) p.x = -100;
-        const fog = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, 95 + p.size * 20);
-        fog.addColorStop(0, 'rgba(235,239,236,.035)'); fog.addColorStop(1, 'rgba(235,239,236,0)');
-        ctx.fillStyle = fog; ctx.fillRect(p.x - 120, p.y - 70, 240, 140);
+        if (state.sky.fogTexture) ctx.drawImage(state.sky.fogTexture, p.x - 120, p.y - 70, 240, 140);
       }
     } else if (type === 'sunny' && !state.sky.night) {
       for (const p of state.sky.particles) {
@@ -978,13 +1029,13 @@
   function skyAnimate(time) {
     if (state.sky.raf && document.hidden) return;
     const now = time || performance.now();
-    if (state.sky.last && now - state.sky.last > 36 && !isLowMemory) state.sky.slowFrames++; else state.sky.slowFrames = Math.max(0, state.sky.slowFrames - 1);
-    if (state.sky.slowFrames > 60 && state.sky.quality > .5) {
-      state.sky.quality = .5;
+    if (state.sky.last && now - state.sky.last > 24) state.sky.slowFrames++; else state.sky.slowFrames = Math.max(0, state.sky.slowFrames - 1);
+    if (state.sky.slowFrames > 45 && state.sky.quality > .4) {
+      state.sky.quality = Math.max(.4, state.sky.quality * .75);
       skySetup();
       return;
     }
-    const frameInterval = state.sky.quality <= .5 || isLowMemory ? 33 : 16;
+    const frameInterval = 16;
     if (!state.sky.last || now - state.sky.last >= frameInterval) skyFrame(now);
     else state.sky.raf = requestAnimationFrame(skyAnimate);
   }
@@ -1012,7 +1063,7 @@
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, isLowMemory ? 1 : isMobileGPU ? 1.2 : 1.5);
     state.mapSize = { width: rect.width, height: rect.height, dpr };
     canvas.width = Math.round(rect.width * dpr);
     canvas.height = Math.round(rect.height * dpr);
@@ -1023,7 +1074,7 @@
     const img = new Image();
     const entry = { img, ready: false, failed: false };
     img.decoding = 'async';
-    img.onload = () => { entry.ready = true; if (state.view === 'map') drawMap(); };
+    img.onload = () => { entry.ready = true; if (state.view === 'map') scheduleMapDraw(); };
     img.onerror = () => { entry.failed = true; };
     img.src = url;
     state.tileCache.set(url, entry);
@@ -1032,6 +1083,13 @@
       state.tileCache.delete(first);
     }
     return entry;
+  }
+  function scheduleMapDraw() {
+    if (state.mapDrawRaf) return;
+    state.mapDrawRaf = requestAnimationFrame(() => {
+      state.mapDrawRaf = 0;
+      drawMap();
+    });
   }
   function drawMap() {
     const canvas = $('#radarCanvas');
@@ -1099,7 +1157,7 @@
       if (Math.abs(dx) + Math.abs(dy) > 2) state.mapDragging.moved = true;
       const pos = unproject(state.mapDragging.centerX - dx, state.mapDragging.centerY - dy, state.radarZoom);
       state.mapCenter = pos;
-      drawMap();
+      scheduleMapDraw();
     });
     const end = () => { state.mapDragging = null; canvas.classList.remove('dragging'); };
     canvas.addEventListener('pointerup', end);
