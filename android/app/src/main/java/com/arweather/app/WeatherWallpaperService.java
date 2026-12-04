@@ -1,11 +1,15 @@
 package com.arweather.app;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -15,7 +19,9 @@ import android.service.wallpaper.WallpaperService;
 import android.content.SharedPreferences;
 import android.view.SurfaceHolder;
 
+import java.util.Calendar;
 import java.util.Random;
+import java.util.TimeZone;
 
 public final class WeatherWallpaperService extends WallpaperService {
     public static final String PREFERENCES = "ar_weather_wallpaper";
@@ -45,8 +51,11 @@ public final class WeatherWallpaperService extends WallpaperService {
 
         private final HandlerThread renderThread = new HandlerThread("ARWeatherWallpaper");
         private final Handler handler;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Path ridgePath = new Path();
+        private final Bitmap timeOfDaySheet;
+        private final Rect sceneSource = new Rect();
+        private final RectF sceneDestination = new RectF();
         private final float[] starX = new float[STAR_COUNT];
         private final float[] starY = new float[STAR_COUNT];
         private final float[] starSize = new float[STAR_COUNT];
@@ -56,6 +65,11 @@ public final class WeatherWallpaperService extends WallpaperService {
         private double latitude;
         private double longitude;
         private double solarAltitude;
+        private TimeZone sceneTimeZone = TimeZone.getDefault();
+        private int sceneIndex = -1;
+        private int previousSceneIndex = -1;
+        private long sceneTransitionStarted;
+        private static final long SCENE_CROSSFADE_MS = 10000L;
         private double hourAngle;
         private long lastPreferenceRead;
         private long lastSolarUpdate;
@@ -75,6 +89,11 @@ public final class WeatherWallpaperService extends WallpaperService {
         private volatile float pageOffset = .5f;
 
         SceneEngine() {
+            BitmapFactory.Options imageOptions = new BitmapFactory.Options();
+            imageOptions.inScaled = false;
+            imageOptions.inPreferredConfig = Bitmap.Config.RGB_565;
+            timeOfDaySheet = BitmapFactory.decodeResource(
+                    WeatherWallpaperService.this.getResources(), R.drawable.wallpaper, imageOptions);
             renderThread.start();
             handler = new Handler(renderThread.getLooper());
             Random random = new Random(1796319714334L);
@@ -144,6 +163,7 @@ public final class WeatherWallpaperService extends WallpaperService {
                     refreshLocation(now);
                     if (now - lastSolarUpdate >= 1000L) {
                         updateSolarPosition(now);
+                        updateSceneIndex(now);
                         lastSolarUpdate = now;
                     }
                     drawLandscape(canvas, now);
@@ -194,6 +214,13 @@ public final class WeatherWallpaperService extends WallpaperService {
             if (now - lastPreferenceRead < 5000L) return;
             lastPreferenceRead = now;
             SharedPreferences preferences = WeatherWallpaperService.this.getSharedPreferences(PREFERENCES, MODE_PRIVATE);
+            String timezoneId = preferences.getString("timezone", "");
+            if (!timezoneId.isEmpty()) {
+                TimeZone candidate = TimeZone.getTimeZone(timezoneId);
+                if ("GMT".equals(timezoneId) || !"GMT".equals(candidate.getID())) {
+                    sceneTimeZone = candidate;
+                }
+            }
             try {
                 double nextLatitude = Double.parseDouble(preferences.getString("latitude", ""));
                 double nextLongitude = Double.parseDouble(preferences.getString("longitude", ""));
@@ -227,10 +254,28 @@ public final class WeatherWallpaperService extends WallpaperService {
             solarAltitude = Math.toDegrees(solarAltitude);
         }
 
+        private void updateSceneIndex(long now) {
+            Calendar localTime = Calendar.getInstance(sceneTimeZone);
+            localTime.setTimeInMillis(now);
+            int hour = localTime.get(Calendar.HOUR_OF_DAY);
+            int nextScene = hour >= 6 && hour < 10 ? 0
+                    : hour >= 10 && hour < 16 ? 1
+                    : hour >= 16 && hour < 19 ? 2 : 3;
+            if (nextScene != sceneIndex) {
+                previousSceneIndex = sceneIndex;
+                sceneIndex = nextScene;
+                sceneTransitionStarted = now;
+            }
+        }
+
         private void drawLandscape(Canvas canvas, long now) {
             float width = canvas.getWidth();
             float height = canvas.getHeight();
             if (width <= 0 || height <= 0) return;
+            if (timeOfDaySheet != null) {
+                drawTimeOfDayWallpaper(canvas, width, height, now);
+                return;
+            }
 
             float altitude = (float) solarAltitude;
             float daylight = smoothstep(-8f, 7f, altitude);
@@ -264,6 +309,60 @@ public final class WeatherWallpaperService extends WallpaperService {
             drawMountains(canvas, width, height, daylight, night);
             drawLake(canvas, width, height, sunX, moonX, daylight, night, now);
             drawForeground(canvas, width, height, daylight, night, driftX);
+        }
+
+        private void drawTimeOfDayWallpaper(Canvas canvas, float width, float height, long now) {
+            int current = sceneIndex < 0 ? 3 : sceneIndex;
+            float progress = previousSceneIndex >= 0
+                    ? Math.min(1f, (now - sceneTransitionStarted) / (float) SCENE_CROSSFADE_MS) : 1f;
+            if (previousSceneIndex >= 0 && progress < 1f) {
+                drawScenePanel(canvas, width, height, previousSceneIndex, 255, now);
+                drawScenePanel(canvas, width, height, current, Math.round(progress * 255f), now);
+            } else {
+                previousSceneIndex = -1;
+                drawScenePanel(canvas, width, height, current, 255, now);
+            }
+            drawRiverGlints(canvas, width, height, now);
+        }
+
+        private void drawScenePanel(Canvas canvas, float width, float height, int index,
+                                   int alpha, long now) {
+            if (alpha <= 0) return;
+            float panelWidth = timeOfDaySheet.getWidth() / 4f;
+            int left = Math.round(panelWidth * index) + 2;
+            int right = Math.round(panelWidth * (index + 1)) - 2;
+            sceneSource.set(left, 0, right, timeOfDaySheet.getHeight());
+
+            float zoom = 1.008f + .006f * (.5f + .5f * (float) Math.sin(now * .00008f));
+            float scale = Math.max(width / sceneSource.width(), height / sceneSource.height()) * zoom;
+            float drawWidth = sceneSource.width() * scale;
+            float drawHeight = sceneSource.height() * scale;
+            float pagePan = (pageOffset - .5f) * Math.max(0f, drawWidth - width) * .8f;
+            float drift = (float) Math.sin(now * .000035f) * width * .003f;
+            float topDrift = (float) Math.sin(now * .000025f) * height * .002f;
+            float x = (width - drawWidth) * .5f - pagePan + drift;
+            float y = (height - drawHeight) * .5f + topDrift;
+            sceneDestination.set(x, y, x + drawWidth, y + drawHeight);
+            paint.setShader(null);
+            paint.setColor(Color.WHITE);
+            paint.setAlpha(alpha);
+            canvas.drawBitmap(timeOfDaySheet, sceneSource, sceneDestination, paint);
+            paint.setAlpha(255);
+        }
+
+        private void drawRiverGlints(Canvas canvas, float width, float height, long now) {
+            paint.setShader(null);
+            paint.setStrokeWidth(Math.max(1f, height * .0008f));
+            for (int i = 0; i < 7; i++) {
+                float phase = now * .0011f + i * 1.71f;
+                float x = width * (.28f + (i % 4) * .14f)
+                        + (float) Math.sin(phase * .31f) * width * .018f;
+                float y = height * (.76f + (i % 3) * .045f);
+                float shimmer = .5f + .5f * (float) Math.sin(phase);
+                paint.setColor(Color.argb((int) (9f + shimmer * 25f), 255, 232, 192));
+                float length = width * (.012f + (i % 3) * .006f) * (.65f + shimmer * .35f);
+                canvas.drawLine(x - length, y, x + length, y, paint);
+            }
         }
 
         private void prepareShaders(float width, float height, float daylight, float night,
