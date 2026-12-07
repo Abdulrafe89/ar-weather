@@ -21,9 +21,20 @@
       <span class="launch-progress"><i></i></span>
     </div>
   </div>
+  <div class="wallpaper-layer" aria-hidden="true">
+    <video id="wallpaperVideo" class="wallpaper-video" preload="metadata" muted playsinline disablepictureinpicture>
+      <source src="./assets/videos/swiss-alps-day-night.mp4" type="video/mp4">
+    </video>
+    <div class="wallpaper-vignette"></div>
+    <div class="wallpaper-colorwash"></div>
+  </div>
   <canvas id="skyCanvas" aria-hidden="true"></canvas>
   <div class="sky-grain" aria-hidden="true"></div>
   <div class="rain-glass" aria-hidden="true"></div>
+  <div class="weather-effects" id="weatherEffects" aria-hidden="true">
+    <span class="effect-star star-one"></span><span class="effect-star star-two"></span><span class="effect-star star-three"></span>
+    <span class="effect-lightning"></span>
+  </div>
   <div class="app-shell">
     <header class="topbar">
       <a class="brand" href="#today" aria-label="AR WEATHER home" data-nav="today"><span class="brand-mark" aria-hidden="true"><img src="./logo.png" alt=""></span><span class="brand-name">AR <strong>WEATHER</strong></span></a>
@@ -36,8 +47,12 @@
     </header>
     <nav class="main-nav" aria-label="Main navigation">
       <button class="nav-link active" type="button" data-nav="today"><span class="nav-dot"></span> Today</button>
-      <button class="nav-link" type="button" data-nav="forecast"><span class="nav-dot"></span> Forecast</button>
+      <button class="nav-link" type="button" data-nav="hourly"><span class="nav-dot"></span> Hourly</button>
+      <button class="nav-link" type="button" data-nav="forecast"><span class="nav-dot"></span> Week</button>
+      <button class="nav-link" type="button" data-nav="details"><span class="nav-dot"></span> Details</button>
       <button class="nav-link" type="button" data-nav="map"><span class="nav-dot"></span> Radar <span class="nav-live">RECENT</span></button>
+      <button class="nav-link" type="button" data-nav="saved"><span class="nav-dot"></span> Saved</button>
+      <button class="nav-link" type="button" data-nav="settings"><span class="nav-dot"></span> Settings</button>
       <span class="nav-spacer"></span>
       <button class="nav-search" type="button" id="searchOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.5"/><path d="m16 16 5 5"/></svg><span>Find a place</span><kbd>⌘ K</kbd></button>
     </nav>
@@ -82,11 +97,48 @@
         <div class="radar-card glass-panel"><div class="radar-map-wrap"><canvas id="radarCanvas" aria-label="Interactive precipitation radar map"></canvas><div class="radar-loading" id="radarLoading"><span class="loading-ring"></span><span>Loading radar frames</span></div><div class="map-controls"><button type="button" id="zoomIn" aria-label="Zoom in">+</button><button type="button" id="zoomOut" aria-label="Zoom out">−</button><button type="button" id="recenterMap" aria-label="Recenter map"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3m14 0h3"/></svg></button></div><div class="radar-location" id="radarLocation"><span class="radar-location-dot"></span><span>Choose a location to center the map</span></div><div class="radar-legend"><span>LIGHT</span><i class="legend-rain"></i><span>HEAVY</span></div><a class="map-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap · CARTO</a></div><div class="radar-timeline"><button class="play-button" id="radarPlay" type="button" aria-label="Play radar timeline"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7V5Z"/></svg></button><div class="timeline-body"><div class="timeline-frames" id="timelineFrames"></div><input id="radarRange" type="range" min="0" max="0" value="0" aria-label="Radar frame time"><div class="timeline-labels"><span>2h ago</span><span id="radarFrameTime">—</span><span>Latest frame</span></div></div><button class="radar-refresh" type="button" id="radarRefresh" aria-label="Refresh radar data"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5"/><path d="M19 12a7.5 7.5 0 0 0-13.2-4.8L4 9M4 17v-5h5"/><path d="M5 12a7.5 7.5 0 0 0 13.2 4.8L20 15"/></svg></button></div></div>
         <div class="radar-note"><span class="note-icon">i</span><span>Recent observed precipitation. Public RainViewer radar feed; no API key is required. Coverage varies by region.</span><a href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">Radar data by RainViewer ↗</a></div>
       </section>
+      <section class="view utility-view" id="hourlyView" aria-labelledby="hourlyPageHeading" hidden>
+        <div class="page-heading"><div><span class="eyebrow"><span class="eyebrow-rule"></span> THE NEXT 24 HOURS</span><h1 id="hourlyPageHeading">Hourly forecast</h1><p>Follow the atmosphere one hour at a time.</p></div><span class="glass-chip" id="hourlyPlace">Choose a location</span></div>
+        <div class="utility-card glass-panel"><div class="utility-card-head"><div><span class="eyebrow">LIVE OUTLOOK</span><h2>Conditions in motion</h2></div><span class="section-aside">Temperature · rain · wind</span></div><div class="hourly-full-grid" id="hourlyFullRail"></div></div>
+      </section>
+      <section class="view utility-view" id="detailsView" aria-labelledby="detailsPageHeading" hidden>
+        <div class="page-heading"><div><span class="eyebrow"><span class="eyebrow-rule"></span> ATMOSPHERIC DETAIL</span><h1 id="detailsPageHeading">Everything in the air</h1><p>Live metrics for the selected location.</p></div><span class="glass-chip" id="detailsPlace">Choose a location</span></div>
+        <div class="detail-grid">
+          <article class="detail-card glass-panel"><span class="metric-label">DEW POINT</span><strong id="detailDewPoint">—</strong><small>Moisture at saturation</small></article>
+          <article class="detail-card glass-panel"><span class="metric-label">CLOUD COVER</span><strong id="detailCloudCover">—</strong><small>Sky covered by clouds</small></article>
+          <article class="detail-card glass-panel"><span class="metric-label">PRECIPITATION</span><strong id="detailPrecip">—</strong><small>Current hourly amount</small></article>
+          <article class="detail-card glass-panel"><span class="metric-label">GUSTS</span><strong id="detailGusts">—</strong><small>Peak wind nearby</small></article>
+          <article class="detail-card detail-wide glass-panel"><div><span class="metric-label">SUNLIGHT WINDOW</span><h2 id="detailSunTitle">Sunrise to sunset</h2><p id="detailSunCopy">Live solar timing follows the selected city.</p></div><div class="detail-sun-line"><span id="detailSunrise">—</span><i></i><span id="detailSunset">—</span></div></article>
+        </div>
+      </section>
+      <section class="view utility-view" id="savedView" aria-labelledby="savedHeading" hidden>
+        <div class="page-heading"><div><span class="eyebrow"><span class="eyebrow-rule"></span> YOUR PLACES</span><h1 id="savedHeading">Saved locations</h1><p>Keep a small constellation of places close.</p></div><button class="primary-button" id="saveCurrentLocation" type="button">Save current place <span>＋</span></button></div>
+        <div class="saved-list glass-panel" id="savedLocationsList"></div>
+      </section>
+      <section class="view utility-view" id="settingsView" aria-labelledby="settingsHeading" hidden>
+        <div class="page-heading"><div><span class="eyebrow"><span class="eyebrow-rule"></span> PERSONALIZE YOUR SKY</span><h1 id="settingsHeading">Settings</h1><p>Make AR WEATHER feel like yours.</p></div></div>
+        <div class="settings-card glass-panel">
+          <label class="setting-row"><span><strong>Automatic location</strong><small>Use GPS when the app opens</small></span><input id="settingAutoLocation" type="checkbox" checked><i class="toggle-ui"></i></label>
+          <label class="setting-row"><span><strong>Wallpaper synchronization</strong><small>Map the Swiss Alps video to local sunrise and sunset</small></span><input id="settingWallpaperSync" type="checkbox" checked><i class="toggle-ui"></i></label>
+          <label class="setting-row"><span><strong>Weather animations</strong><small>Rain, snow, fog, stars and lightning effects</small></span><input id="settingAnimations" type="checkbox" checked><i class="toggle-ui"></i></label>
+          <label class="setting-row"><span><strong>Battery-saving mode</strong><small>Lower particle and wallpaper update frequency</small></span><input id="settingBattery" type="checkbox"><i class="toggle-ui"></i></label>
+          <label class="setting-row"><span><strong>Reduce motion</strong><small>Prefer calm transitions and static atmosphere</small></span><input id="settingReduceMotion" type="checkbox"><i class="toggle-ui"></i></label>
+          <div class="setting-row setting-actions"><span><strong>Temperature units</strong><small>Choose how readings are displayed</small></span><div class="segmented"><button id="settingCelsius" type="button">°C</button><button id="settingFahrenheit" type="button">°F</button></div></div>
+          <div class="setting-row setting-actions"><span><strong>Clock format</strong><small>Use a 12-hour or 24-hour local clock</small></span><div class="segmented"><button id="setting12Hour" type="button">12h</button><button id="setting24Hour" type="button">24h</button></div></div>
+          <div class="setting-row setting-actions"><span><strong>Appearance</strong><small>Keep the glass palette dark or brighten the interface</small></span><div class="segmented"><button id="settingDark" type="button">Dark</button><button id="settingLight" type="button">Light</button></div></div>
+          <div class="calibration-panel"><div><span class="metric-label">WALLPAPER CALIBRATION</span><p>Set the real scene positions inside your supplied MP4. Values are normalized from 0% to 100%; the engine never treats the first or last frame as a time of day until you configure it.</p></div><div class="calibration-grid"><label>Sunrise <input id="calibrationSunrise" type="range" min="0" max="100" step="1"><output id="calibrationSunriseValue">—</output></label><label>Afternoon <input id="calibrationAfternoon" type="range" min="0" max="100" step="1"><output id="calibrationAfternoonValue">—</output></label><label>Sunset <input id="calibrationSunset" type="range" min="0" max="100" step="1"><output id="calibrationSunsetValue">—</output></label><label>Night <input id="calibrationNight" type="range" min="0" max="100" step="1"><output id="calibrationNightValue">—</output></label></div><div class="calibration-actions"><button id="calibrationSave" type="button">Save timeline</button><button id="calibrationReset" type="button">Reset to defaults</button><span id="calibrationStatus">Calibration not verified</span></div></div>
+          <button class="settings-refresh" id="settingsRefresh" type="button">Refresh weather now <span>↗</span></button>
+        </div>
+        <div class="settings-foot">AR WEATHER · Live weather by Open-Meteo · Swiss Alps wallpaper is your supplied MP4</div>
+      </section>
     </main>
+    <nav class="bottom-nav" aria-label="Quick navigation">
+      <button type="button" data-nav="today" class="active"><span>⌂</span>Home</button><button type="button" data-nav="hourly"><span>◷</span>Hourly</button><button type="button" data-nav="forecast"><span>≋</span>Week</button><button type="button" data-nav="saved"><span>☆</span>Saved</button><button type="button" data-nav="settings"><span>⚙</span>Settings</button>
+    </nav>
     <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
   </div>
   <dialog class="search-dialog glass-panel" id="searchDialog" aria-labelledby="searchTitle"><div class="dialog-head"><div><span class="eyebrow"><span class="eyebrow-rule"></span> FIND YOUR SKY</span><h2 id="searchTitle">Where in the world?</h2></div><button class="dialog-close" type="button" data-close="searchDialog" aria-label="Close search">×</button></div><label class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.5"/><path d="m16 16 5 5"/></svg><input id="citySearch" type="search" placeholder="Search a city or postal code" autocomplete="off" enterkeyhint="search"><span class="search-hint">↵</span></label><div class="search-results" id="searchResults" role="listbox" aria-label="Location search results"><div class="search-prompt">Try a city name, anywhere in the world.</div></div><div class="dialog-foot"><span>Location data by GeoNames · Open-Meteo</span><button type="button" id="dialogLocate">Use my current location <span>↗</span></button></div></dialog>
   <dialog class="about-dialog glass-panel" id="aboutDialog" aria-labelledby="aboutTitle"><button class="dialog-close about-close" type="button" data-close="aboutDialog" aria-label="Close about">×</button><span class="about-mark"><img src="./logo.png" alt=""></span><span class="eyebrow"><span class="eyebrow-rule"></span> WEATHER, MADE VISIBLE</span><h2 id="aboutTitle">AR WEATHER</h2><p>A living window into the atmosphere around you. Current conditions, forecasts and air quality come from live provider responses. Your last view stays on this device for offline moments.</p><div class="wallpaper-cta" id="wallpaperPanel" hidden><div><span class="wallpaper-label">A LIVING LANDSCAPE</span><p>Sunrise, sunset and night follow your saved location.</p></div><button class="wallpaper-action" id="wallpaperBtn" type="button">Set wallpaper <span>↗</span></button></div><div class="about-sources"><span>Weather & air · <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a></span><span>Radar · <a href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">RainViewer</a></span><span>Map · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a></span></div></dialog>
-  <script src="./app.js" defer></script>
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>

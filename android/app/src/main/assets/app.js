@@ -10,7 +10,7 @@
   const CACHE_KEY = 'ar-weather-cache-v1';
   const PREF_KEY = 'ar-weather-prefs-v1';
   const CURRENT_FIELDS = 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,uv_index';
-  const HOURLY_FIELDS = 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,visibility,uv_index';
+  const HOURLY_FIELDS = 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,visibility,uv_index,dew_point_2m';
   const DAILY_FIELDS = 'weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant';
   const isLowMemory = (navigator.deviceMemory && navigator.deviceMemory <= 6) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6);
   const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -47,6 +47,10 @@
     mapDrawRaf: 0,
     sky: { particles: [], clouds: [], raf: 0, frame: 0, last: 0, lastRafTime: 0, frameAccumulator: 0, slowFrames: 0, quality: isLowMemory ? 0.62 : 1, type: 'empty', night: false, lastLightning: 0, lightningUntil: 0, context: null, width: 0, height: 0, dpr: 1, palette: null, backgroundGradient: null, atmosphericGradient: null, horizonBackGradient: null, horizonFrontGradient: null, sunGlowGradient: null, sunDiskGradient: null, moonGlowGradient: null, fogTexture: null }
   };
+  const SETTINGS_KEY = 'ar-weather-settings-v1';
+  const settings = { automaticLocation: true, wallpaperSync: true, animations: true, batterySaving: false, reduceMotion: prefersReducedMotion, clock24Hour: false, lightAppearance: false };
+  try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (_) {}
+  document.body.classList.toggle('light-mode', settings.lightAppearance);
 
   try {
     const prefs = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
@@ -120,7 +124,7 @@
   function locationNow() {
     const timezone = state.weather?.timezone || state.location?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
     try {
-      return new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: timezone, timeZoneName: 'short' }).format(new Date());
+      return new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: !settings.clock24Hour, timeZone: timezone, timeZoneName: 'short' }).format(new Date());
     } catch (_) { return new Date().toLocaleString(); }
   }
   function cardinal(degrees) {
@@ -418,22 +422,97 @@
     renderAir();
     renderAlerts();
     $('#radarLocation').innerHTML = `<span class="radar-location-dot"></span><span>${safeText([state.location.name, state.location.country].filter(Boolean).join(', ') || 'Selected location')}</span>`;
+    renderExtendedViews();
+    window.dispatchEvent(new CustomEvent('ar-weather:update', { detail: { location: state.location, weather: state.weather } }));
     if (state.view === 'map') setTimeout(drawMap, 0);
   }
 
+  function renderExtendedViews() {
+    if (!state.weather || !state.location) return;
+    const place = [state.location.name, state.location.country].filter(Boolean).join(', ') || 'Selected location';
+    ['hourlyPlace', 'detailsPlace'].forEach(id => { const el = $('#' + id); if (el) el.textContent = place; });
+    const fullRail = $('#hourlyFullRail');
+    const detailRail = $('#hourlyDetailGrid');
+    if (fullRail && detailRail) fullRail.innerHTML = detailRail.innerHTML;
+    const set = (id, value, suffix = '') => { const el = $('#' + id); if (el) el.textContent = value === null || value === undefined || value === '' ? '—' : `${value}${suffix}`; };
+    set('detailDewPoint', displayNumber(currentValue('dew_point_2m', true), 1), unitMark());
+    set('detailCloudCover', displayNumber(currentValue('cloud_cover', true)), '%');
+    set('detailPrecip', displayNumber(currentValue('precipitation', true), 1), ' mm');
+    set('detailGusts', displayNumber(currentValue('wind_gusts_10m', true)), ' km/h');
+    const sunrise = state.weather.daily?.sunrise?.[0], sunset = state.weather.daily?.sunset?.[0];
+    set('detailSunrise', formatLocalTime(sunrise)); set('detailSunset', formatLocalTime(sunset));
+    const sunCopy = $('#detailSunCopy'); if (sunCopy) sunCopy.textContent = `${formatLocalTime(sunrise)} sunrise · ${formatLocalTime(sunset)} sunset · ${state.weather.timezone_abbreviation || 'local time'}`;
+    renderSavedLocations();
+    syncSettingsUI();
+    syncCalibrationUI();
+  }
+
+  function renderSavedLocations() {
+    const box = $('#savedLocationsList');
+    if (!box) return;
+    const locations = window.ARWeatherModules?.locationApi?.readSavedLocations?.() || [];
+    if (!locations.length) { box.innerHTML = '<div class="saved-empty"><span class="empty-orb"></span><div><strong>No saved locations yet</strong><p>Search for a city, then save it here for quick switching.</p></div></div>'; return; }
+    box.innerHTML = locations.map((item, index) => `<article class="saved-location-row"><button class="saved-select" type="button" data-saved-index="${index}"><span class="saved-location-icon">⌖</span><span><strong>${safeText(item.name)}</strong><small>${safeText([item.admin1, item.country].filter(Boolean).join(', ') || item.timezone || 'Selected place')}</small></span></button><button class="saved-remove" type="button" data-saved-index="${index}" aria-label="Remove ${safeText(item.name)}">×</button></article>`).join('');
+    box._locations = locations;
+  }
+
+  function persistSettings() {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (_) {}
+    window.dispatchEvent(new CustomEvent('ar-weather:preferences', { detail: { wallpaperSync: settings.wallpaperSync, animations: settings.animations, batterySaving: settings.batterySaving, reduceMotion: settings.reduceMotion, clock24Hour: settings.clock24Hour, lightAppearance: settings.lightAppearance } }));
+  }
+  function syncSettingsUI() {
+    const ids = { automaticLocation: 'settingAutoLocation', wallpaperSync: 'settingWallpaperSync', animations: 'settingAnimations', batterySaving: 'settingBattery', reduceMotion: 'settingReduceMotion' };
+    Object.entries(ids).forEach(([key, id]) => { const el = $('#' + id); if (el) el.checked = Boolean(settings[key]); });
+    ['Celsius', 'Fahrenheit'].forEach(unit => { const el = $('#setting' + unit); if (el) el.classList.toggle('active', (unit === 'Celsius') === (state.unit === 'celsius')); });
+    ['12Hour', '24Hour'].forEach(format => { const el = $('#setting' + format); if (el) el.classList.toggle('active', (format === '24Hour') === settings.clock24Hour); });
+    const dark = $('#settingDark'), light = $('#settingLight'); if (dark) dark.classList.toggle('active', !settings.lightAppearance); if (light) light.classList.toggle('active', settings.lightAppearance);
+  }
+  function syncCalibrationUI() {
+    const engine = window.ARWeatherModules?.wallpaper;
+    if (!engine) return;
+    const markers = engine.getTimelineMarkers?.() || {};
+    const fields = { calibrationSunrise: 'sunrise', calibrationAfternoon: 'afternoon', calibrationSunset: 'sunset', calibrationNight: 'night' };
+    Object.entries(fields).forEach(([id, key]) => { const input = $('#' + id), output = $('#' + id + 'Value'); if (input) input.value = Math.round(Number(markers[key] || 0) * 100); if (output) output.textContent = Math.round(Number(markers[key] || 0) * 100) + '%'; });
+    const status = $('#calibrationStatus'); if (status) status.textContent = engine.isCalibrated?.() ? 'Calibration saved on this device' : 'Calibration not verified';
+  }
+  function setSetting(key, value) {
+    settings[key] = value; persistSettings(); syncSettingsUI();
+    if (key === 'lightAppearance') document.body.classList.toggle('light-mode', Boolean(value));
+    if (key === 'batterySaving') { state.sky.quality = value ? .48 : (isLowMemory ? .62 : 1); const engine = window.ARWeatherModules?.wallpaper; if (engine) { engine.interval = value ? 60000 : 30000; engine.stop?.(); engine.start?.(); } if (state.weather) skySetup(); }
+    if (key === 'clock24Hour') updateClock();
+    if (key === 'automaticLocation' && value && !state.location) locate({ silent: true });
+  }
+  function saveCurrentLocation() {
+    if (!state.location) { toast('Choose a city before saving it.'); openSearch(); return; }
+    const saved = window.ARWeatherModules?.locationApi?.saveLocation?.(state.location) || [];
+    renderSavedLocations(); toast(`${state.location.name} saved to your places.`);
+    return saved;
+  }
+
   async function fetchJSON(url, options = {}) {
-    const controller = new AbortController();
-    const relayAbort = () => controller.abort();
-    if (options.signal) {
-      if (options.signal.aborted) controller.abort();
-      else options.signal.addEventListener('abort', relayAbort, { once: true });
+    let lastError;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const controller = new AbortController();
+      const relayAbort = () => controller.abort();
+      if (options.signal) {
+        if (options.signal.aborted) controller.abort();
+        else options.signal.addEventListener('abort', relayAbort, { once: true });
+      }
+      const timer = setTimeout(() => controller.abort(), options.timeout || 14000);
+      try {
+        const response = await fetch(url, { mode: 'cors', cache: options.cache || 'no-cache', signal: controller.signal, headers: options.headers || {} });
+        if (!response.ok) throw new Error(`Request failed (${response.status})`);
+        return await response.json();
+      } catch (error) {
+        lastError = error;
+        if (error.name === 'AbortError' || attempt === 2) throw error;
+        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+      } finally {
+        clearTimeout(timer);
+        if (options.signal) options.signal.removeEventListener('abort', relayAbort);
+      }
     }
-    const timer = setTimeout(() => controller.abort(), options.timeout || 14000);
-    try {
-      const response = await fetch(url, { mode: 'cors', cache: options.cache || 'no-cache', signal: controller.signal, headers: options.headers || {} });
-      if (!response.ok) throw new Error(`Request failed (${response.status})`);
-      return await response.json();
-    } finally { clearTimeout(timer); if (options.signal) options.signal.removeEventListener('abort', relayAbort); }
+    throw lastError || new Error('Request failed');
   }
   function weatherURL(location) {
     const url = new URL('https://api.open-meteo.com/v1/forecast');
@@ -610,16 +689,20 @@
     $('#citySearch').select();
   }
   function switchView(name) {
-    const view = ['today', 'forecast', 'map'].includes(name) ? name : 'today';
+    const view = ['today', 'hourly', 'forecast', 'details', 'map', 'saved', 'settings'].includes(name) ? name : 'today';
     state.view = view;
     $$('.view').forEach(section => {
       const active = section.id === `${view}View`;
       section.hidden = !active;
       section.classList.toggle('active', active);
     });
-    $$('.nav-link').forEach(button => button.classList.toggle('active', button.dataset.nav === view));
+    $$('[data-nav]').forEach(button => button.classList.toggle('active', button.dataset.nav === view));
     if (view !== 'map' && state.radarPlaying) stopRadarPlayback();
     if (view === 'forecast' && state.weather) renderWeek();
+    if (view === 'hourly' && state.weather) renderHourly();
+    if (view === 'details' && state.weather) renderExtendedViews();
+    if (view === 'saved') renderSavedLocations();
+    if (view === 'settings') syncSettingsUI();
     if (view === 'map') {
       if (state.location) state.mapCenter = { lat: Number(state.location.latitude), lon: Number(state.location.longitude) };
       resizeMap();
@@ -687,11 +770,11 @@
     startClock();
     const hadSaved = restoreCache();
     if (hadSaved && state.location) loadWeather(state.location, { silent: true });
-    else locate({ silent: true });
+    else if (settings.automaticLocation) locate({ silent: true });
     state.refreshTimer = window.setInterval(() => {
       if (!document.hidden && state.location && navigator.onLine) loadWeather(state.location, { silent: true });
     }, 15 * 60 * 1000);
-    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./service-worker.js').catch(() => {});
     dismissLaunchScreen();
   }
   function startClock() { state.clockTimer = setInterval(updateClock, 30000); }
@@ -713,6 +796,27 @@
     if (wallpaperPanel && window.ArWeatherWallpaper) wallpaperPanel.hidden = false;
     $('#wallpaperBtn').addEventListener('click', openLiveWallpaper);
     $('#refreshBtn').addEventListener('click', () => state.location ? loadWeather(state.location) : locate());
+    $('#saveCurrentLocation')?.addEventListener('click', saveCurrentLocation);
+    $('#settingsRefresh')?.addEventListener('click', () => state.location ? loadWeather(state.location) : locate());
+    [['settingAutoLocation', 'automaticLocation'], ['settingWallpaperSync', 'wallpaperSync'], ['settingAnimations', 'animations'], ['settingBattery', 'batterySaving'], ['settingReduceMotion', 'reduceMotion']].forEach(([id, key]) => {
+      $('#' + id)?.addEventListener('change', event => setSetting(key, event.currentTarget.checked));
+    });
+    $('#settingCelsius')?.addEventListener('click', () => { if (state.unit !== 'celsius') toggleUnits(); });
+    $('#settingFahrenheit')?.addEventListener('click', () => { if (state.unit !== 'fahrenheit') toggleUnits(); });
+    $('#setting12Hour')?.addEventListener('click', () => setSetting('clock24Hour', false));
+    $('#setting24Hour')?.addEventListener('click', () => setSetting('clock24Hour', true));
+    $('#settingDark')?.addEventListener('click', () => setSetting('lightAppearance', false));
+    $('#settingLight')?.addEventListener('click', () => setSetting('lightAppearance', true));
+    ['calibrationSunrise', 'calibrationAfternoon', 'calibrationSunset', 'calibrationNight'].forEach(id => {
+      $('#' + id)?.addEventListener('input', event => { const output = $('#' + id + 'Value'); if (output) output.textContent = event.currentTarget.value + '%'; });
+    });
+    $('#calibrationSave')?.addEventListener('click', () => {
+      const engine = window.ARWeatherModules?.wallpaper;
+      if (!engine) return;
+      const value = id => Number($('#' + id)?.value || 0) / 100;
+      try { engine.setTimelineMarkers({ sunrise: value('calibrationSunrise'), afternoon: value('calibrationAfternoon'), sunset: value('calibrationSunset'), night: value('calibrationNight') }); syncCalibrationUI(); toast('Wallpaper timeline saved.'); } catch (error) { toast(error.message || 'Could not save calibration.', 'error'); }
+    });
+    $('#calibrationReset')?.addEventListener('click', () => { window.ARWeatherModules?.wallpaper?.resetTimelineCalibration?.(); syncCalibrationUI(); toast('Wallpaper timeline reset to configurable defaults.'); });
     $('#citySearch').addEventListener('input', event => {
       clearTimeout(state.searchTimer);
       const q = event.target.value;
@@ -721,7 +825,22 @@
     $('#citySearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); clearTimeout(state.searchTimer); searchLocations(event.currentTarget.value); } });
     document.addEventListener('click', event => {
       const close = event.target.closest('[data-close]');
-      if (close) $(`#${close.dataset.close}`).close();
+      const savedSelect = event.target.closest('.saved-select');
+      const savedRemove = event.target.closest('.saved-remove');
+      const savedBox = $('#savedLocationsList');
+      const savedIndex = Number((savedSelect || savedRemove)?.dataset.savedIndex);
+      const savedLocations = savedBox?._locations || [];
+      if (Number.isInteger(savedIndex) && savedLocations[savedIndex]) {
+        if (savedRemove) {
+          const removed = savedLocations[savedIndex];
+          window.ARWeatherModules?.locationApi?.removeSavedLocation?.(removed);
+          renderSavedLocations();
+          toast(removed.name + ' removed from saved locations.');
+        } else {
+          loadWeather(savedLocations[savedIndex]).then(() => switchView('today'));
+        }
+      }
+      if (close) $('#' + close.dataset.close).close();
     });
     document.addEventListener('keydown', event => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openSearch(); }
@@ -762,7 +881,7 @@
         if (state.location && Date.now() - Date.parse(state.updatedAt || 0) > 15 * 60 * 1000 && navigator.onLine) loadWeather(state.location, { silent: true });
       }
     });
-    if (location.hash && ['#today', '#forecast', '#map'].includes(location.hash)) switchView(location.hash.slice(1));
+    if (location.hash && ['#today', '#hourly', '#forecast', '#details', '#map', '#saved', '#settings'].includes(location.hash)) switchView(location.hash.slice(1));
   }
 
   // Procedural sky: restrained canvas layers keep the scene atmospheric on mobile GPUs.
@@ -779,7 +898,7 @@
     const pixelWidth = Math.floor(width * dpr), pixelHeight = Math.floor(height * dpr);
     if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
     if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    const ctx = canvas.getContext('2d', { alpha: true, desynchronized: true });
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     state.sky.context = ctx;
@@ -850,8 +969,7 @@
       }
     }
 
-    ctx.fillStyle = '#17273b';
-    ctx.fillRect(0, 0, width, height);
+    ctx.clearRect(0, 0, width, height);
     cancelAnimationFrame(state.sky.raf);
     state.sky.raf = 0;
     state.sky.last = 0;
@@ -886,8 +1004,7 @@
     if (!width || !height) return;
     const elapsed = state.sky.last ? Math.min(60, time - state.sky.last) / 16.67 : 1;
     state.sky.last = time;
-    ctx.fillStyle = state.sky.backgroundGradient;
-    ctx.fillRect(0, 0, width, height);
+    ctx.clearRect(0, 0, width, height);
     const isNight = state.sky.night;
     const dayPhase = mapDaylight();
     const sunX = width * (.07 + dayPhase * .86);

@@ -81,11 +81,23 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void updateWeather(String timezone, String sunrise, String sunset) {
+            if (timezone == null || timezone.length() > 80) timezone = "";
+            if (sunrise == null || sunrise.length() > 40) sunrise = "";
+            if (sunset == null || sunset.length() > 40) sunset = "";
+            getSharedPreferences(WeatherWallpaperService.PREFERENCES, MODE_PRIVATE).edit()
+                    .putString("timezone", timezone)
+                    .putString("sunrise", sunrise)
+                    .putString("sunset", sunset)
+                    .apply();
+        }
+
+        @JavascriptInterface
         public void openLiveWallpaper() {
             runOnUiThread(() -> {
                 Intent intent = new Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER);
                 intent.putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                        new ComponentName(MainActivity.this, WeatherWallpaperService.class));
+                        new ComponentName(MainActivity.this, VideoWallpaperService.class));
                 try {
                     startActivity(intent);
                 } catch (RuntimeException error) {

@@ -21,7 +21,7 @@
             </intent-filter>
         </activity>
         <service
-            android:name=".WeatherWallpaperService"
+            android:name=".VideoWallpaperService"
             android:exported="true"
             android:label="@string/wallpaper_name"
             android:permission="android.permission.BIND_WALLPAPER">

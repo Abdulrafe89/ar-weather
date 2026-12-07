@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'ar-weather-shell-v7';
-const SHELL_FILES = ['./index.html', './styles.css', './app.js', './manifest.webmanifest', './logo.png', './icon-192.png', './icon-512.png'];
+const SHELL_CACHE = 'ar-weather-shell-v9';
+const SHELL_FILES = ['./index.html', './styles.css', './app.js', './js/app.js', './js/weather-api.js', './js/location.js', './js/time-sync.js', './js/wallpaper-engine.js', './js/animations.js', './js/forecast.js', './js/settings.js', './sw.js', './service-worker.js', './manifest.webmanifest', './manifest.json', './assets/videos/swiss-alps-day-night.mp4', './logo.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(SHELL_CACHE).then(cache => cache.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
