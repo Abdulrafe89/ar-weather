@@ -1,6 +1,6 @@
 import { WallpaperEngine } from './wallpaper-engine.js';
 import { AtmosphereEffects, weatherTypeFromCode } from './animations.js';
-import { formatTimeForZone } from './time-sync.js';
+import { formatTimeForZone, localMinute, minutesFromISO, timeParts } from './time-sync.js';
 import * as weatherApi from './weather-api.js';
 import * as locationApi from './location.js';
 import * as forecastApi from './forecast.js';
@@ -33,11 +33,21 @@ window.addEventListener('ar-weather:update', event => {
   wallpaper.updateWallpaperWeather(weather, location || {});
   const daily = weather.daily || {};
   const current = weather.current || {};
-  const dayIndex = Math.max(0, (daily.time || []).indexOf(String(current.time || '').slice(0, 10)));
+  const parts = timeParts(new Date(), weather.timezone || location?.timezone);
+  const localDate = `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+  const foundDayIndex = (daily.time || []).indexOf(localDate);
+  const dayIndex = foundDayIndex >= 0 ? foundDayIndex : 0;
   const nativeBridge = window.ArWeatherWallpaper;
   try { nativeBridge?.updateWeather?.(weather.timezone || location?.timezone || '', daily.sunrise?.[dayIndex] || daily.sunrise?.[0] || '', daily.sunset?.[dayIndex] || daily.sunset?.[0] || ''); } catch (_) {}
-  atmosphere.sync({ type: weatherTypeFromCode(current.weather_code, Number(current.is_day) === 1), isNight: Number(current.is_day) === 0, enabled: preferences.animations !== false, reduceMotion: preferences.reduceMotion === true });
-  document.documentElement.style.setProperty('--local-time', `'${formatTimeForZone(new Date(), weather.timezone || location?.timezone)}'`);
+  const timezone = weather.timezone || location?.timezone;
+  const sunriseMinute = minutesFromISO(daily.sunrise?.[dayIndex] || daily.sunrise?.[0]);
+  const sunsetMinute = minutesFromISO(daily.sunset?.[dayIndex] || daily.sunset?.[0]);
+  const nowMinute = localMinute(new Date(), timezone);
+  const isNight = sunriseMinute !== null && sunsetMinute !== null
+    ? nowMinute < sunriseMinute || nowMinute >= sunsetMinute
+    : Number(current.is_day) === 0;
+  atmosphere.sync({ type: weatherTypeFromCode(current.weather_code, !isNight), isNight, enabled: preferences.animations !== false, reduceMotion: preferences.reduceMotion === true });
+  document.documentElement.style.setProperty('--local-time', `'${formatTimeForZone(new Date(), timezone)}'`);
 });
 
 window.addEventListener('ar-weather:preferences', event => {

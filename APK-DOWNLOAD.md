@@ -29,3 +29,9 @@ APK ka exact cloud build output android/app/build/outputs/apk/debug/app-debug.ap
 Windows, macOS, ya Linux computer par JDK 17, Android SDK Platform 36, Build Tools 36.0.0, Android Gradle Plugin 9.5.0 aur Gradle 9.6.0 install karein. Android Studio optional IDE hai. Terminal me android project folder khol kar gradle --no-daemon assembleDebug chalayein. Output android/app/build/outputs/apk/debug/app-debug.apk me milega.
 
 GitHub workflow ka debug APK sideload/install ke liye hai. Ye Play Store release signing ke liye nahin hai.
+
+## App updates without reinstalling the APK
+
+The Android app opens the published AR WEATHER site at `https://abdulrafe89.github.io/ar-weather/` and keeps the APK's packaged site as an offline fallback. When this repository is pushed to the `main` branch, the GitHub Pages workflow publishes the new site. On the next app launch or refresh, the service worker checks the network for updated HTML, styles, scripts, and images, then reloads the app when its worker changes. You do not need to rebuild or reinstall the APK for website/theme changes.
+
+The phone needs an internet connection to receive a published update. Changes that exist only in the local Termux folder are not public yet; push them to GitHub `main` so Pages can publish them. Android-native changes, such as permissions or the live wallpaper service, still require a new APK.

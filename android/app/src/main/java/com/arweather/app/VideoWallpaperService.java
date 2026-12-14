@@ -172,13 +172,13 @@ public final class VideoWallpaperService extends WallpaperService {
             int golden = Math.max(morning, sunsetMinute - 120);
             int afterSunset = sunsetMinute + 120;
             float marker;
-            if (current < sunriseMinute) marker = .96f;
-            else if (current < morning) marker = lerp(current, sunriseMinute, morning, .12f, .27f);
-            else if (current < afternoon) marker = lerp(current, morning, afternoon, .27f, .50f);
-            else if (current < golden) marker = lerp(current, afternoon, golden, .50f, .70f);
-            else if (current < sunsetMinute) marker = lerp(current, golden, sunsetMinute, .70f, .82f);
-            else if (current < afterSunset) marker = lerp(current, sunsetMinute, afterSunset, .82f, .96f);
-            else marker = .96f;
+            if (current < sunriseMinute) marker = .99f;
+            else if (current < morning) marker = lerp(current, sunriseMinute, morning, .55f, .64f);
+            else if (current < afternoon) marker = lerp(current, morning, afternoon, .64f, .76f);
+            else if (current < golden) marker = lerp(current, afternoon, golden, .76f, .86f);
+            else if (current < sunsetMinute) marker = lerp(current, golden, sunsetMinute, .86f, .93f);
+            else if (current < afterSunset) marker = lerp(current, sunsetMinute, afterSunset, .93f, .99f);
+            else marker = .99f;
             return Math.max(0, Math.min(player.getDuration() - 50, Math.round(player.getDuration() * marker)));
         }
 

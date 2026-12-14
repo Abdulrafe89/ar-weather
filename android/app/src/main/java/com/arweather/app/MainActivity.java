@@ -6,10 +6,12 @@ import android.app.WallpaperManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -20,11 +22,14 @@ import androidx.webkit.WebViewClientCompat;
 
 public final class MainActivity extends Activity {
     private static final int LOCATION_REQUEST = 41;
-    private static final String START_URL = "https://appassets.androidplatform.net/assets/index.html";
+    private static final String APP_HOST = "abdulrafe89.github.io";
+    private static final String REMOTE_URL = "https://abdulrafe89.github.io/ar-weather/";
+    private static final String LOCAL_URL = "https://appassets.androidplatform.net/assets/index.html";
 
     private WebView webView;
     private String pendingOrigin;
     private GeolocationPermissions.Callback pendingGeoCallback;
+    private boolean showingLocalFallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,6 +54,30 @@ public final class MainActivity extends Activity {
                     WebView view, WebResourceRequest request) {
                 return assetLoader.shouldInterceptRequest(request.getUrl());
             }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (isAppUrl(uri)) return false;
+                if ("https".equalsIgnoreCase(uri.getScheme())
+                        || "http".equalsIgnoreCase(uri.getScheme())) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    } catch (RuntimeException ignored) {
+                        Toast.makeText(MainActivity.this, "Could not open this link.", Toast.LENGTH_SHORT).show();
+                    }
+                }
+                return true;
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request.isForMainFrame() && isRemoteAppUrl(request.getUrl()) && !showingLocalFallback) {
+                    showingLocalFallback = true;
+                    view.loadUrl(LOCAL_URL);
+                }
+            }
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
@@ -61,10 +90,31 @@ public final class MainActivity extends Activity {
 
         setContentView(webView);
         if (savedInstanceState == null) {
-            webView.loadUrl(START_URL);
+            webView.loadUrl(REMOTE_URL);
         } else {
             webView.restoreState(savedInstanceState);
         }
+    }
+
+    private boolean isAppUrl(Uri uri) {
+        if (isRemoteAppUrl(uri)) return true;
+        return "https".equalsIgnoreCase(uri.getScheme())
+                && "appassets.androidplatform.net".equalsIgnoreCase(uri.getHost())
+                && uri.getPath() != null && uri.getPath().startsWith("/assets/");
+    }
+
+    private boolean isRemoteAppUrl(Uri uri) {
+        String path = uri.getPath();
+        return "https".equalsIgnoreCase(uri.getScheme())
+                && APP_HOST.equalsIgnoreCase(uri.getHost())
+                && (path == null || path.equals("/") || path.startsWith("/ar-weather/"));
+    }
+
+    private boolean isTrustedOrigin(String origin) {
+        Uri uri = Uri.parse(origin);
+        return "https".equalsIgnoreCase(uri.getScheme())
+                && ("appassets.androidplatform.net".equalsIgnoreCase(uri.getHost())
+                || APP_HOST.equalsIgnoreCase(uri.getHost()));
     }
 
     private final class WallpaperBridge {
@@ -108,6 +158,10 @@ public final class MainActivity extends Activity {
     }
 
     private void grantLocationIfAllowed(String origin, GeolocationPermissions.Callback callback) {
+        if (!isTrustedOrigin(origin)) {
+            callback.invoke(origin, false, false);
+            return;
+        }
         boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                 == PackageManager.PERMISSION_GRANTED;
         boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
