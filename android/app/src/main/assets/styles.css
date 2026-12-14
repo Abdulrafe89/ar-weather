@@ -1225,3 +1225,6 @@ body[data-view]:not([data-view="today"]) .header-center{display:none!important}
 .home-auto-location strong{padding:3px 7px;border-radius:10px;background:rgba(125,226,178,.18);color:#a9f0cb;font-size:9px}
 .home-auto-location[aria-pressed="false"] strong{background:rgba(226,236,248,.1);color:#aebbd0}
 @media(max-width:600px){.home-quick-controls{margin:11px 0 0}.home-quick-controls .music-button{width:auto;min-width:86px;padding:0 12px!important}.home-quick-controls .music-label{display:inline;font-size:9px}.home-auto-location{gap:5px;padding:0 9px;font-size:9px}}
+
+/* Disable Android WebView long-press callouts in the app surface. */
+html,body{-webkit-touch-callout:none}

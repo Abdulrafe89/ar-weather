@@ -40,6 +40,8 @@ public final class MainActivity extends Activity {
                 .build();
 
         webView = new WebView(this);
+        webView.setLongClickable(false);
+        webView.setOnLongClickListener(view -> true);
         webView.addJavascriptInterface(new WallpaperBridge(), "ArWeatherWallpaper");
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
