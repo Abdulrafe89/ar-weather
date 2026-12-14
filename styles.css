@@ -1228,3 +1228,10 @@ body[data-view]:not([data-view="today"]) .header-center{display:none!important}
 
 /* Disable Android WebView long-press callouts in the app surface. */
 html,body{-webkit-touch-callout:none}
+
+/* Consistent stroke arrows replace font-dependent glyph arrows. */
+.ui-arrow{width:13px;height:13px;display:inline-block;vertical-align:-2px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+.ui-arrow-up-right{width:12px;height:12px}
+.ui-arrow-rain{width:12px;height:12px;stroke:#86c8f3}
+.subtle-link span .ui-arrow,.text-button span .ui-arrow{width:12px;height:12px;vertical-align:0}
+.radar-note .ui-arrow{margin-left:2px}

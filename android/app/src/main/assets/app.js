@@ -12,6 +12,8 @@
   const CURRENT_FIELDS = 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,visibility,uv_index';
   const HOURLY_FIELDS = 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,visibility,uv_index,dew_point_2m';
   const DAILY_FIELDS = 'weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant';
+  const UP_RIGHT_ARROW = '<svg class="ui-arrow ui-arrow-up-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>';
+  const RAIN_ARROW = '<svg class="ui-arrow ui-arrow-rain" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10m0-7v7h-7"/></svg>';
   const isLowMemory = (navigator.deviceMemory && navigator.deviceMemory <= 6) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6);
   const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const isMobileGPU = window.matchMedia('(max-width: 760px)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -289,7 +291,7 @@
       const isNow = offset === 0;
       const info = weatherInfo(h.weather_code?.[i], isNow ? isLocationDaylight() : hourIsDay(h.time[i]));
       const pop = numberOrNull(h.precipitation_probability?.[i]);
-      items.push(`<div class="hour-card" role="listitem"><span class="hour-time">${isNow ? 'Now' : safeText(formatLocalTime(h.time[i]))}</span><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 23)}</span><strong class="hour-temp">${temperature(h.temperature_2m?.[i])}${unitMark()}</strong><span class="hour-rain">${pop !== null ? `↘ ${Math.round(pop)}%` : ' '}</span></div>`);
+      items.push(`<div class="hour-card" role="listitem"><span class="hour-time">${isNow ? 'Now' : safeText(formatLocalTime(h.time[i]))}</span><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 23)}</span><strong class="hour-temp">${temperature(h.temperature_2m?.[i])}${unitMark()}</strong><span class="hour-rain">${pop !== null ? `${RAIN_ARROW} ${Math.round(pop)}%` : ' '}</span></div>`);
     }
     $('#hourlyRail').innerHTML = items.join('');
     const details = [];
@@ -298,7 +300,7 @@
       if (!h.time?.[i]) break;
       const info = weatherInfo(h.weather_code?.[i], offset === 0 ? isLocationDaylight() : hourIsDay(h.time[i]));
       const pop = numberOrNull(h.precipitation_probability?.[i]);
-      details.push(`<article class="hour-detail glass-panel"><span class="hour-time">${offset === 0 ? 'Now' : safeText(formatLocalTime(h.time[i]))}</span><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 22)}</span><strong>${temperature(h.temperature_2m?.[i])}${unitMark()}</strong><small>${pop !== null ? `↘ ${Math.round(pop)}%` : '—'}</small></article>`);
+      details.push(`<article class="hour-detail glass-panel"><span class="hour-time">${offset === 0 ? 'Now' : safeText(formatLocalTime(h.time[i]))}</span><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 22)}</span><strong>${temperature(h.temperature_2m?.[i])}${unitMark()}</strong><small>${pop !== null ? `${RAIN_ARROW} ${Math.round(pop)}%` : '—'}</small></article>`);
     }
     $('#hourlyDetailGrid').innerHTML = details.join('');
   }
@@ -364,8 +366,8 @@
       const precip = numberOrNull(d.precipitation_probability_max?.[i]);
       const wind = numberOrNull(d.wind_speed_10m_max?.[i]);
       const direction = cardinal(d.wind_direction_10m_dominant?.[i]);
-      preview.push(`<div class="week-row" role="listitem"><span class="week-day">${safeText(dayName)}<small>${safeText(formatLocalDate(d.time[i], { month: 'short', day: 'numeric' }))}</small></span><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 21)}</span><span class="week-condition">${safeText(info.title)}</span><span class="week-high">${temperature(high)}${unitMark()}</span><span class="week-low">${temperature(low)}${unitMark()}</span><span class="week-pop">${precip !== null ? `↘ ${Math.round(precip)}%` : '—'}</span></div>`);
-      full.push(`<article class="forecast-row" role="listitem"><div class="forecast-date">${safeText(dayLong)}<small>${safeText(formatLocalDate(d.time[i], { month: 'long', day: 'numeric' }))}</small></div><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 22)}</span><span class="forecast-condition">${safeText(info.title)}</span><span class="forecast-temps">${temperature(high)}${unitMark()} <span>${temperature(low)}${unitMark()}</span></span><span class="forecast-pop">${precip !== null ? `↘ ${Math.round(precip)}%` : '—'}</span><span class="forecast-wind">${wind !== null ? `${Math.round(wind)} km/h ${direction}` : '—'}</span></article>`);
+      preview.push(`<div class="week-row" role="listitem"><span class="week-day">${safeText(dayName)}<small>${safeText(formatLocalDate(d.time[i], { month: 'short', day: 'numeric' }))}</small></span><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 21)}</span><span class="week-condition">${safeText(info.title)}</span><span class="week-high">${temperature(high)}${unitMark()}</span><span class="week-low">${temperature(low)}${unitMark()}</span><span class="week-pop">${precip !== null ? `${RAIN_ARROW} ${Math.round(precip)}%` : '—'}</span></div>`);
+      full.push(`<article class="forecast-row" role="listitem"><div class="forecast-date">${safeText(dayLong)}<small>${safeText(formatLocalDate(d.time[i], { month: 'long', day: 'numeric' }))}</small></div><span class="weather-icon ${info.iconType}">${weatherIcon(info.iconType, 22)}</span><span class="forecast-condition">${safeText(info.title)}</span><span class="forecast-temps">${temperature(high)}${unitMark()} <span>${temperature(low)}${unitMark()}</span></span><span class="forecast-pop">${precip !== null ? `${RAIN_ARROW} ${Math.round(precip)}%` : '—'}</span><span class="forecast-wind">${wind !== null ? `${Math.round(wind)} km/h ${direction}` : '—'}</span></article>`);
     }
     $('#weekPreview').innerHTML = preview.join('');
     $('#forecastList').innerHTML = full.join('');
@@ -458,7 +460,7 @@
     box.innerHTML = features.slice(0, 3).map(feature => {
       const p = feature.properties || {};
       const ends = p.ends || p.expires;
-      return `<div class="alert-item"><strong>${safeText(p.event || 'Weather alert')}</strong><span>${safeText(p.headline || p.description || 'Details are available from the National Weather Service.')}</span>${ends ? `<span>Until ${safeText(new Date(ends).toLocaleString())}</span>` : ''}<a href="${safeHttpsUrl(p['@id'])}" target="_blank" rel="noreferrer">Official alert details ↗</a></div>`;
+      return `<div class="alert-item"><strong>${safeText(p.event || 'Weather alert')}</strong><span>${safeText(p.headline || p.description || 'Details are available from the National Weather Service.')}</span>${ends ? `<span>Until ${safeText(new Date(ends).toLocaleString())}</span>` : ''}<a href="${safeHttpsUrl(p['@id'])}" target="_blank" rel="noreferrer">Official alert details ${UP_RIGHT_ARROW}</a></div>`;
     }).join('');
   }
   function renderAll() {
