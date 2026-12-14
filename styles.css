@@ -1216,7 +1216,7 @@ body.reference-sky-theme.light-mode .section-back{background:rgba(248,252,255,.8
 /* Keep search on the home dashboard and surface music/location controls there. */
 body[data-view]:not([data-view="today"]) .header-center{display:none!important}
 .home-quick-controls{display:flex;align-items:center;justify-content:flex-end;gap:9px;margin:14px 0 0;position:relative;z-index:4}
-.home-quick-controls .music-button{min-height:38px;display:inline-flex!important;align-items:center;justify-content:center;gap:8px;padding:0 14px!important;border:1px solid rgba(205,231,251,.27)!important;border-radius:20px;background:linear-gradient(145deg,rgba(139,198,243,.2),rgba(12,40,67,.54));color:#eaf6ff!important;box-shadow:0 7px 20px rgba(0,9,21,.2)}
+.home-quick-controls .music-button{width:auto;min-width:86px;flex:0 0 auto;white-space:nowrap;box-sizing:border-box;min-height:38px;display:inline-flex!important;align-items:center;justify-content:center;gap:8px;padding:0 14px!important;border:1px solid rgba(205,231,251,.27)!important;border-radius:20px;background:linear-gradient(145deg,rgba(139,198,243,.2),rgba(12,40,67,.54));color:#eaf6ff!important;box-shadow:0 7px 20px rgba(0,9,21,.2)}
 .home-quick-controls .music-button>span:first-child{font-size:16px;line-height:1}
 .home-quick-controls .music-button.is-playing{color:#b9f4d8!important;border-color:rgba(143,228,189,.5)!important}
 .home-auto-location{min-height:38px;display:flex;align-items:center;gap:7px;padding:0 11px;border:1px solid rgba(205,231,251,.27);border-radius:20px;background:linear-gradient(145deg,rgba(139,198,243,.2),rgba(12,40,67,.54));color:#eaf6ff;font:500 10px 'DM Sans',sans-serif;cursor:pointer;box-shadow:0 7px 20px rgba(0,9,21,.2);transition:background .2s,border-color .2s,transform .2s}
@@ -1224,4 +1224,4 @@ body[data-view]:not([data-view="today"]) .header-center{display:none!important}
 .home-auto-location svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .home-auto-location strong{padding:3px 7px;border-radius:10px;background:rgba(125,226,178,.18);color:#a9f0cb;font-size:9px}
 .home-auto-location[aria-pressed="false"] strong{background:rgba(226,236,248,.1);color:#aebbd0}
-@media(max-width:600px){.home-quick-controls{margin:11px 0 0}.home-quick-controls .music-button{min-width:38px;padding:0 11px!important}.home-quick-controls .music-label{display:inline;font-size:9px}.home-auto-location{gap:5px;padding:0 9px;font-size:9px}}
+@media(max-width:600px){.home-quick-controls{margin:11px 0 0}.home-quick-controls .music-button{width:auto;min-width:86px;padding:0 12px!important}.home-quick-controls .music-label{display:inline;font-size:9px}.home-auto-location{gap:5px;padding:0 9px;font-size:9px}}
