@@ -35,3 +35,10 @@ GitHub workflow ka debug APK sideload/install ke liye hai. Ye Play Store release
 The Android app opens the published AR WEATHER site at `https://abdulrafe89.github.io/ar-weather/` and keeps the APK's packaged site as an offline fallback. When this repository is pushed to the `main` branch, the GitHub Pages workflow publishes the new site. On the next app launch or refresh, the service worker checks the network for updated HTML, styles, scripts, and images, then reloads the app when its worker changes. You do not need to rebuild or reinstall the APK for website/theme changes.
 
 The phone needs an internet connection to receive a published update. Changes that exist only in the local Termux folder are not public yet; push them to GitHub `main` so Pages can publish them. Android-native changes, such as permissions or the live wallpaper service, still require a new APK.
+
+
+## AdMob setup status
+
+The Android debug build uses Google's test banner unit so live impressions are not generated during testing. The production ad unit is configured for release builds, but live ad requests remain disabled until the app uses commercially licensed weather and radar data and the AdMob app is approved. User consent is requested through Google's UMP SDK before any ad request.
+
+This GitHub Actions debug APK is signed with a temporary CI debug key. Installing a later build may require uninstalling the older APK first; uninstalling clears app-local settings and saved places.

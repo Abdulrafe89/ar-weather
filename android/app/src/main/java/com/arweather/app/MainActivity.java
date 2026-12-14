@@ -15,7 +15,22 @@ import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.Toast;
+import android.view.Gravity;
+import android.view.View;
+
+import com.google.android.gms.ads.AdListener;
+import com.google.android.gms.ads.AdRequest;
+import com.google.android.gms.ads.AdSize;
+import com.google.android.gms.ads.AdView;
+import com.google.android.gms.ads.LoadAdError;
+import com.google.android.gms.ads.MobileAds;
+import com.google.android.ump.ConsentInformation;
+import com.google.android.ump.ConsentRequestParameters;
+import com.google.android.ump.UserMessagingPlatform;
 
 import androidx.webkit.WebViewAssetLoader;
 import android.webkit.WebViewClient;
@@ -27,6 +42,12 @@ public final class MainActivity extends Activity {
     private static final String LOCAL_URL = "https://appassets.androidplatform.net/assets/index.html";
 
     private WebView webView;
+    private AdView adView;
+    private LinearLayout adBar;
+    private FrameLayout adContainer;
+    private Button privacyOptionsButton;
+    private ConsentInformation consentInformation;
+    private boolean adsInitialized;
     private String pendingOrigin;
     private GeolocationPermissions.Callback pendingGeoCallback;
     private boolean showingLocalFallback;
@@ -90,12 +111,117 @@ public final class MainActivity extends Activity {
             }
         });
 
-        setContentView(webView);
+        LinearLayout appLayout = new LinearLayout(this);
+        appLayout.setOrientation(LinearLayout.VERTICAL);
+        appLayout.addView(webView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        adBar = new LinearLayout(this);
+        adBar.setOrientation(LinearLayout.HORIZONTAL);
+        adBar.setGravity(Gravity.CENTER_VERTICAL);
+        adBar.setPadding(0, 0, 4, 0);
+        adBar.setBackgroundColor(0xFF0B1424);
+        adContainer = new FrameLayout(this);
+        adBar.addView(adContainer, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        privacyOptionsButton = new Button(this);
+        privacyOptionsButton.setText("Privacy options");
+        privacyOptionsButton.setTextSize(10);
+        privacyOptionsButton.setAllCaps(false);
+        privacyOptionsButton.setVisibility(View.GONE);
+        privacyOptionsButton.setOnClickListener(view -> showPrivacyOptions());
+        adBar.addView(privacyOptionsButton, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        adBar.setVisibility(View.GONE);
+        appLayout.addView(adBar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        setContentView(appLayout);
+        initializeAdsWithConsent();
+
         if (savedInstanceState == null) {
             webView.loadUrl(REMOTE_URL);
         } else {
             webView.restoreState(savedInstanceState);
         }
+    }
+
+
+    private void initializeAdsWithConsent() {
+        consentInformation = UserMessagingPlatform.getConsentInformation(this);
+        ConsentRequestParameters parameters = new ConsentRequestParameters.Builder().build();
+        consentInformation.requestConsentInfoUpdate(
+                this,
+                parameters,
+                () -> UserMessagingPlatform.loadAndShowConsentFormIfRequired(
+                        this,
+                        formError -> {
+                            updatePrivacyOptionsButton();
+                            if (consentInformation.canRequestAds()) initializeMobileAds();
+                        }),
+                requestError -> {
+                    updatePrivacyOptionsButton();
+                    if (consentInformation.canRequestAds()) initializeMobileAds();
+                });
+        if (consentInformation.canRequestAds()) initializeMobileAds();
+    }
+
+    private void updatePrivacyOptionsButton() {
+        runOnUiThread(() -> {
+            boolean required = consentInformation != null
+                    && consentInformation.getPrivacyOptionsRequirementStatus()
+                    == ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED;
+            privacyOptionsButton.setVisibility(required ? View.VISIBLE : View.GONE);
+            updateAdBarVisibility();
+        });
+    }
+
+    private void showPrivacyOptions() {
+        UserMessagingPlatform.showPrivacyOptionsForm(this, formError -> {
+            updatePrivacyOptionsButton();
+            if (consentInformation.canRequestAds()) initializeMobileAds();
+        });
+    }
+
+    private void updateAdBarVisibility() {
+        boolean hasBanner = adContainer != null && adContainer.getChildCount() > 0
+                && adContainer.getChildAt(0).getVisibility() == View.VISIBLE;
+        boolean hasPrivacyOptions = privacyOptionsButton != null
+                && privacyOptionsButton.getVisibility() == View.VISIBLE;
+        if (adBar != null) adBar.setVisibility(hasBanner || hasPrivacyOptions ? View.VISIBLE : View.GONE);
+    }
+
+    private void initializeMobileAds() {
+        if (adsInitialized) return;
+        if (!BuildConfig.DEBUG && !BuildConfig.LIVE_ADS_ENABLED) return;
+        adsInitialized = true;
+        MobileAds.initialize(this, initializationStatus -> runOnUiThread(this::loadBannerAd));
+    }
+
+    private void loadBannerAd() {
+        if (isFinishing() || adContainer == null || adView != null) return;
+        adView = new AdView(this);
+        adView.setAdUnitId(BuildConfig.BANNER_AD_UNIT_ID);
+        float density = getResources().getDisplayMetrics().density;
+        int widthDp = (int) (getResources().getDisplayMetrics().widthPixels / density);
+        adView.setAdSize(AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(this, widthDp));
+        adView.setAdListener(new AdListener() {
+            @Override
+            public void onAdLoaded() {
+                adView.setVisibility(View.VISIBLE);
+                updateAdBarVisibility();
+            }
+
+            @Override
+            public void onAdFailedToLoad(LoadAdError error) {
+                adView.setVisibility(View.GONE);
+                updateAdBarVisibility();
+            }
+        });
+        adView.setVisibility(View.GONE);
+        adContainer.addView(adView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+        adView.loadAd(new AdRequest.Builder().build());
     }
 
     private boolean isAppUrl(Uri uri) {
@@ -215,7 +341,23 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        if (adView != null) adView.pause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (adView != null) adView.resume();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (adView != null) {
+            adView.destroy();
+            adView = null;
+        }
         if (webView != null) {
             webView.stopLoading();
             webView.setWebChromeClient(null);
