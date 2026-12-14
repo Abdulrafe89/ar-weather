@@ -195,7 +195,35 @@
       try { scheduleEnabled = localStorage.getItem(storageKey) !== 'false'; } catch (_) {}
       let manualOverride = false;
       let previousWindow = null;
+      let fadeFrame = 0;
+      let fadeRun = 0;
+      let fadePausing = false;
       const isInPlayWindow = () => new Date().getHours() < 12;
+      const fadeVolume = (target, duration, done) => {
+        cancelAnimationFrame(fadeFrame);
+        const run = ++fadeRun;
+        const startVolume = audio.volume;
+        const startedAt = performance.now();
+        const step = now => {
+          if (run !== fadeRun) return;
+          const progress = Math.min(1, (now - startedAt) / duration);
+          const eased = progress * progress * (3 - 2 * progress);
+          audio.volume = Math.max(0, Math.min(1, startVolume + (target - startVolume) * eased));
+          if (progress < 1) fadeFrame = requestAnimationFrame(step);
+          else { fadeFrame = 0; done?.(); }
+        };
+        fadeFrame = requestAnimationFrame(step);
+      };
+      audio.volume = 0;
+      const pauseWithFade = () => {
+        if (audio.paused || fadePausing) return;
+        fadePausing = true;
+        fadeVolume(0, 800, () => {
+          if (!fadePausing) return;
+          audio.pause();
+          fadePausing = false;
+        });
+      };
       const sync = () => {
         const playing = !audio.paused;
         button.classList.toggle('is-playing', playing);
@@ -211,14 +239,22 @@
         previousWindow = inWindow;
         if (!manualOverride) {
           if (scheduleEnabled && inWindow) {
-            if (audio.paused) { try { await audio.play(); } catch { /* Playback can require a user gesture. */ } }
-          } else if (!audio.paused) audio.pause();
+            if (fadePausing) { fadePausing = false; fadeVolume(1, 650); }
+            else if (audio.paused) { try { await audio.play(); } catch { /* Playback can require a user gesture. */ } }
+          } else if (!audio.paused) pauseWithFade();
         }
         sync();
       };
       button.addEventListener('click', () => {
         manualOverride = true;
-        if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+        if (audio.paused) {
+          fadePausing = false;
+          audio.volume = 0;
+          audio.play().catch(() => { audio.volume = 0; sync(); });
+        } else if (fadePausing) {
+          fadePausing = false;
+          fadeVolume(1, 650);
+        } else pauseWithFade();
       });
       playControl?.addEventListener('click', () => button.click());
       scheduleControl?.addEventListener('click', () => {
@@ -227,7 +263,7 @@
         try { localStorage.setItem(storageKey, String(scheduleEnabled)); } catch (_) {}
         updateSchedule();
       });
-      audio.addEventListener('play', sync);
+      audio.addEventListener('play', () => { fadePausing = false; fadeVolume(1, 1100); sync(); });
       audio.addEventListener('pause', sync);
       document.addEventListener('visibilitychange', updateSchedule);
       updateSchedule();
