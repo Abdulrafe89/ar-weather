@@ -513,6 +513,9 @@
   function syncSettingsUI() {
     const ids = { automaticLocation: 'settingAutoLocation', wallpaperSync: 'settingWallpaperSync', animations: 'settingAnimations', batterySaving: 'settingBattery', reduceMotion: 'settingReduceMotion' };
     Object.entries(ids).forEach(([key, id]) => { const el = $('#' + id); if (el) el.checked = Boolean(settings[key]); });
+    const homeAuto = $('#homeAutoLocation'), homeAutoState = $('#homeAutoLocationState');
+    if (homeAuto) homeAuto.setAttribute('aria-pressed', String(Boolean(settings.automaticLocation)));
+    if (homeAutoState) homeAutoState.textContent = settings.automaticLocation ? 'On' : 'Off';
     ['Celsius', 'Fahrenheit'].forEach(unit => { const el = $('#setting' + unit); if (el) el.classList.toggle('active', (unit === 'Celsius') === (state.unit === 'celsius')); });
     ['12Hour', '24Hour'].forEach(format => { const el = $('#setting' + format); if (el) el.classList.toggle('active', (format === '24Hour') === settings.clock24Hour); });
     const dark = $('#settingDark'), light = $('#settingLight'); if (dark) dark.classList.toggle('active', !settings.lightAppearance); if (light) light.classList.toggle('active', settings.lightAppearance);
@@ -756,6 +759,7 @@
   function switchView(name) {
     const view = ['today', 'hourly', 'forecast', 'details', 'map', 'saved', 'settings'].includes(name) ? name : 'today';
     state.view = view;
+    document.body.dataset.view = view;
     const backButton = $('#sectionBack');
     if (backButton) backButton.hidden = view === 'today';
     $$('.view').forEach(section => {
@@ -864,6 +868,7 @@
     $('#emptySearch').addEventListener('click', openSearch);
     $('#sectionBack').addEventListener('click', () => { history.replaceState(null, '', '#today'); switchView('today'); });
     $('#locateBtn').addEventListener('click', () => locate());
+    $('#homeAutoLocation')?.addEventListener('click', () => { const setting = $('#settingAutoLocation'); if (setting) { setting.checked = !settings.automaticLocation; setting.dispatchEvent(new Event('change', { bubbles: true })); } });
     $('#emptyLocate').addEventListener('click', () => locate());
     $('#unitBtn').addEventListener('click', toggleUnits);
     $('#aboutBtn').addEventListener('click', openAbout);

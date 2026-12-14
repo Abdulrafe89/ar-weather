@@ -69,7 +69,6 @@
       <a class="brand" href="#today" aria-label="AR WEATHER home" data-nav="today"><span class="brand-mark" aria-hidden="true"><img src="./logo.png" alt=""></span><span class="brand-name">AR <strong>WEATHER</strong></span></a>
       <div class="header-center"><label class="nav-search" for="citySearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.5"/><path d="m16 16 5 5"/></svg><input id="citySearch" type="search" placeholder="Search city, place or location..." autocomplete="off" enterkeyhint="search" aria-label="Search for a city"><span class="search-extra-icons" aria-hidden="true">⌖</span></label><div class="search-results header-search-results" id="searchResults" role="listbox" aria-label="Location search results" hidden></div></div>
       <div class="top-actions">
-        <button class="icon-button music-button" id="musicBtn" type="button" aria-label="Play Golden Brown music" title="Play Golden Brown music"><span aria-hidden="true">▶</span><span class="music-label">MUSIC</span></button>
         <button class="icon-button location-button" id="locateBtn" type="button" aria-label="Use my location" title="Use my location"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.1 7-12a7 7 0 1 0-14 0c0 5.9 7 12 7 12Z"/><circle cx="12" cy="9" r="2.4"/><path d="M12 2V0M22 9h2M0 9h2"/></svg></button>
         <button class="unit-switch" id="unitBtn" type="button" aria-label="Switch temperature units"><span class="unit-c">°C</span> <span class="unit-divider">/</span> <span class="unit-f">°F</span></button>
         <button class="avatar-button" id="aboutBtn" type="button" aria-label="About AR WEATHER" title="About AR WEATHER">AR</button>
@@ -91,6 +90,10 @@
     <button class="section-back" id="sectionBack" type="button" aria-label="Back to home" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7M8 12h13"/></svg><span>Back</span></button>
     <main id="appMain">
       <section class="view active" id="todayView" aria-labelledby="todayHeading">
+        <div class="home-quick-controls" aria-label="Home controls">
+          <button class="icon-button music-button" id="musicBtn" type="button" aria-label="Play Golden Brown music" title="Play Golden Brown music"><span aria-hidden="true">♫</span><span class="music-label">MUSIC</span></button>
+          <button class="home-auto-location" id="homeAutoLocation" type="button" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.1 7-12a7 7 0 1 0-14 0c0 5.9 7 12 7 12Z"/><circle cx="12" cy="9" r="2.4"/></svg><span>Auto location</span><strong id="homeAutoLocationState">On</strong></button>
+        </div>
         <div class="hero-card glass-panel" id="heroCard">
           <div class="hero-topline"><div class="place-block"><span class="eyebrow"><span class="eyebrow-rule"></span> THE WEATHER, AS IT IS</span><h1 id="todayHeading"><span id="cityName">Find your sky</span><span id="countryName" class="country-name"></span></h1><div class="hero-date"><span class="small-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span id="localDateTime">Location weather, live</span></div></div>
             <div class="hero-meta"><span class="live-pill" id="dataFreshness"><i></i><span>AWAITING LOCATION</span></span><button class="refresh-button" id="refreshBtn" type="button" aria-label="Refresh weather" title="Refresh weather"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5"/><path d="M19 12a7.5 7.5 0 0 0-13.2-4.8L4 9M4 17v-5h5"/><path d="M5 12a7.5 7.5 0 0 0 13.2 4.8L20 15"/></svg></button></div>
