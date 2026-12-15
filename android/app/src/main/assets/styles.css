@@ -1229,3 +1229,62 @@ body[data-view]:not([data-view="today"]) .header-center{display:none!important}
 /* Disable Android WebView long-press callouts in the app surface. */
 html,body{-webkit-touch-callout:none}
 
+
+
+/* FIELD NOTES: editorial almanac theme */
+body.field-notes-theme{--ink:#23372c;--muted:#596b5c;--soft:#778373;--line:rgba(45,64,44,.18);--glass:rgba(245,241,224,.9);--glass-strong:rgba(250,247,235,.97);--accent:#bd5d3e;--accent-strong:#a9472d;--violet:#756c4c;--gold:#b57b28;--good:#497b58;color:#24362b;color-scheme:light}
+body.field-notes-theme .wallpaper-layer:after{background:linear-gradient(180deg,rgba(35,43,30,.10),rgba(53,54,35,.15) 40%,rgba(26,35,27,.42))}
+body.field-notes-theme .wallpaper-colorwash{opacity:.72;background:linear-gradient(135deg,rgba(208,163,103,.24),rgba(239,219,169,.12) 48%,rgba(48,72,49,.22))}
+body.field-notes-theme .wallpaper-night .wallpaper-layer:after{background:linear-gradient(180deg,rgba(16,28,24,.46),rgba(21,37,29,.48) 45%,rgba(13,24,20,.72))}
+body.field-notes-theme .wallpaper-night .wallpaper-colorwash{opacity:.72;background:linear-gradient(135deg,rgba(41,69,51,.30),rgba(14,29,23,.16) 50%,rgba(9,22,18,.42))}
+body.field-notes-theme .topbar,body.field-notes-theme .main-nav{border-color:rgba(247,240,218,.42)}
+body.field-notes-theme .brand-name,body.field-notes-theme .brand-name strong{color:#fff8e8}
+body.field-notes-theme .nav-link{color:rgba(255,248,232,.78)}body.field-notes-theme .nav-link.active{color:#fff8e8}
+body.field-notes-theme .nav-link:after{background:#e2a15f;box-shadow:0 0 12px rgba(226,161,95,.35)}
+body.field-notes-theme .nav-dot{border-color:#cfb990}body.field-notes-theme .nav-link.active .nav-dot{background:#e2a15f;border-color:#e2a15f;box-shadow:0 0 8px rgba(226,161,95,.45)}
+body.field-notes-theme .nav-search{background:rgba(248,241,219,.91);border-color:rgba(71,80,50,.24);box-shadow:0 7px 20px rgba(29,35,23,.16);color:#52604c}
+body.field-notes-theme .nav-search input{color:#2d3c30}body.field-notes-theme .nav-search input::placeholder{color:#71806c}
+body.field-notes-theme .nav-search kbd{color:#67735e;border-color:rgba(71,80,50,.24)}
+body.field-notes-theme .hero-card{background:linear-gradient(140deg,rgba(249,244,224,.93),rgba(235,225,192,.87) 68%,rgba(238,229,204,.91));border:1px solid rgba(255,250,229,.85);box-shadow:0 25px 60px rgba(22,31,21,.23),inset 0 1px #fff9e9}
+body.field-notes-theme .hero-card:before{background:linear-gradient(115deg,rgba(255,251,232,.62),rgba(252,240,206,.20) 57%,rgba(189,134,81,.10))}
+body.field-notes-theme .hero-card:after{background:radial-gradient(ellipse at 77% 39%,rgba(226,161,95,.22),transparent 34%),linear-gradient(0deg,rgba(77,81,48,.10),transparent 54%)}
+body.field-notes-theme .place-block h1,body.field-notes-theme .temperature,body.field-notes-theme .condition-line,body.field-notes-theme .high-low b,body.field-notes-theme .sun-times b{color:#293a2e;text-shadow:none}
+body.field-notes-theme .temperature{font-family:Georgia,'Times New Roman',serif;letter-spacing:-.09em}
+body.field-notes-theme .temperature-unit{color:#65715c}body.field-notes-theme .country-name,body.field-notes-theme .hero-feels,body.field-notes-theme .hero-summary,body.field-notes-theme .condition-line,body.field-notes-theme .high-low,body.field-notes-theme .sun-times,body.field-notes-theme .hero-caption{color:#52614e}
+body.field-notes-theme .eyebrow,body.field-notes-theme .section-aside,body.field-notes-theme .page-heading p{color:#66725c}
+body.field-notes-theme .section-heading h2,body.field-notes-theme .side-card-head h2,body.field-notes-theme .page-heading h1,body.field-notes-theme .utility-card h2,body.field-notes-theme .detail-wide h2{color:#293a2e}
+body.field-notes-theme .glass-panel:not(.hero-card):not(.search-dialog):not(.about-dialog){background:linear-gradient(145deg,rgba(249,246,233,.94),rgba(232,230,208,.91));border-color:rgba(255,251,233,.83);box-shadow:0 13px 31px rgba(31,43,29,.16),inset 0 1px rgba(255,255,245,.9);backdrop-filter:blur(12px) saturate(.82);-webkit-backdrop-filter:blur(12px) saturate(.82)}
+body.field-notes-theme .metric-card{background:linear-gradient(155deg,rgba(255,252,239,.97),rgba(236,231,207,.95));border-color:rgba(93,105,69,.17);box-shadow:0 8px 18px rgba(40,49,31,.12),inset 0 1px #fffdf1}
+body.field-notes-theme .metric-label,body.field-notes-theme .metric-note,body.field-notes-theme .detail-card small{color:#6a765f}
+body.field-notes-theme .metric-value,body.field-notes-theme .detail-card strong{color:#2e4033}
+body.field-notes-theme .metric-icon{background:rgba(185,93,62,.10);color:#a64e35}
+body.field-notes-theme .hourly-section .section-heading,body.field-notes-theme .week-section .section-heading{background:linear-gradient(145deg,rgba(246,241,222,.96),rgba(231,226,204,.95));border-color:rgba(79,91,59,.17)}
+body.field-notes-theme .hourly-section .section-heading h2,body.field-notes-theme .week-section .section-heading h2,body.field-notes-theme .subtle-link{color:#344535}
+body.field-notes-theme .hourly-rail,body.field-notes-theme .week-card,body.field-notes-theme .forecast-list{background:linear-gradient(145deg,rgba(249,246,233,.97),rgba(232,230,208,.96));border-color:rgba(79,91,59,.16)}
+body.field-notes-theme .hour-card,body.field-notes-theme .week-row{border-color:rgba(74,87,58,.15)}
+body.field-notes-theme .hour-time,body.field-notes-theme .week-day,body.field-notes-theme .week-high,body.field-notes-theme .hour-temp{color:#304333}
+body.field-notes-theme .week-day small,body.field-notes-theme .week-condition,body.field-notes-theme .week-low{color:#71806a}
+body.field-notes-theme .bottom-nav{background:linear-gradient(145deg,rgba(248,245,229,.97),rgba(225,228,207,.97));border-color:rgba(255,252,234,.92);box-shadow:0 16px 38px rgba(25,39,26,.25),inset 0 1px #fffdf1}
+body.field-notes-theme .bottom-nav button,body.field-notes-theme .bottom-nav button span{color:#65735d}
+body.field-notes-theme .bottom-nav button.active{color:#fff8e8;background:linear-gradient(145deg,#bd6845,#974b35);box-shadow:0 5px 15px rgba(137,65,40,.27),inset 0 1px rgba(255,241,216,.32)}
+body.field-notes-theme .bottom-nav button.active span{color:#fff8e8}
+body.field-notes-theme .subtle-link,body.field-notes-theme .text-button{background:linear-gradient(145deg,rgba(255,252,238,.94),rgba(232,228,204,.92));border-color:rgba(88,98,64,.25);color:#3e503d;box-shadow:0 4px 12px rgba(41,50,32,.1)}
+body.field-notes-theme .subtle-link span,body.field-notes-theme .text-button span{border-color:rgba(88,98,64,.18);background:rgba(179,91,59,.1)}
+body.field-notes-theme .quick-alerts,body.field-notes-theme .quick-settings,body.field-notes-theme .location-button,body.field-notes-theme .home-quick-controls .music-button,body.field-notes-theme .home-auto-location{background:linear-gradient(145deg,rgba(249,244,225,.94),rgba(220,220,195,.9));border-color:rgba(255,250,229,.64);color:#3b4c3a!important;box-shadow:0 6px 17px rgba(31,41,27,.16)}
+body.field-notes-theme .home-auto-location strong{background:rgba(73,123,88,.15);color:#3d704b}
+body.field-notes-theme .home-auto-location[aria-pressed="false"] strong{background:rgba(83,91,67,.1);color:#67735f}
+body.field-notes-theme .live-pill{color:#52654f;background:rgba(255,251,233,.64);border-color:rgba(83,100,70,.19)}
+body.field-notes-theme .search-dialog,body.field-notes-theme .about-dialog{color:#2e4033;background:linear-gradient(145deg,rgba(251,248,235,.99),rgba(232,230,208,.99));border-color:rgba(76,93,60,.22);box-shadow:0 24px 70px rgba(22,33,23,.33)}
+body.field-notes-theme .search-field{background:rgba(255,253,242,.82);border-color:rgba(75,91,59,.23)}body.field-notes-theme .search-field input{color:#2d3c30}body.field-notes-theme .search-field input::placeholder{color:#78846e}
+body.field-notes-theme .header-search-results{background:rgba(249,246,233,.99);border-color:rgba(75,91,59,.22);box-shadow:0 15px 35px rgba(29,40,26,.2)}
+body.field-notes-theme .search-result{color:#304333;border-color:rgba(75,91,59,.14)}body.field-notes-theme .search-result:hover{background:rgba(189,93,62,.08)}
+body.field-notes-theme .music-button.is-playing{color:#39724b!important;border-color:rgba(73,123,88,.38)!important;background:rgba(73,123,88,.1)!important}
+body.field-notes-theme .section-back{background:linear-gradient(145deg,rgba(249,244,225,.96),rgba(220,220,195,.92));border-color:rgba(78,95,63,.24);color:#3b4c3a;box-shadow:0 5px 14px rgba(35,45,29,.12)}
+body.field-notes-theme .pull-refresh-indicator{background:rgba(249,246,233,.97);border-color:rgba(76,93,60,.24);color:#3b4b39}
+body.field-notes-theme .wallpaper-night .hero-card{background:linear-gradient(145deg,rgba(40,55,43,.93),rgba(29,43,34,.91));border-color:rgba(225,214,180,.22)}
+body.field-notes-theme.wallpaper-night .hero-card .place-block h1,body.field-notes-theme.wallpaper-night .hero-card .temperature,body.field-notes-theme.wallpaper-night .hero-card .condition-line,body.field-notes-theme.wallpaper-night .hero-card .high-low b,body.field-notes-theme.wallpaper-night .hero-card .sun-times b{color:#f3ecd6}
+body.field-notes-theme.wallpaper-night .hero-card .temperature-unit,body.field-notes-theme.wallpaper-night .hero-card .country-name,body.field-notes-theme.wallpaper-night .hero-card .hero-feels,body.field-notes-theme.wallpaper-night .hero-card .hero-summary,body.field-notes-theme.wallpaper-night .hero-card .high-low,body.field-notes-theme.wallpaper-night .hero-card .sun-times{color:#d1d6bf}
+body.field-notes-theme.wallpaper-night .hero-card .eyebrow,body.field-notes-theme.wallpaper-night .hero-card .hero-caption{color:#d1d6bf}
+body.field-notes-theme.light-mode{--ink:#23372c;--muted:#596b5c;--soft:#778373;--line:rgba(45,64,44,.18);--glass:rgba(245,241,224,.9);--glass-strong:rgba(250,247,235,.97);--accent:#bd5d3e;--accent-strong:#a9472d;color:#24362b;background:#e6dfc7}
+body.field-notes-theme.light-mode .wallpaper-layer:after{background:linear-gradient(180deg,rgba(73,76,44,.02),rgba(94,85,50,.08) 42%,rgba(58,68,45,.26))}
+@media(max-width:760px){body.field-notes-theme .bottom-nav{background:linear-gradient(150deg,rgba(248,245,229,.98),rgba(224,226,204,.98));border-color:rgba(255,252,234,.94)}body.field-notes-theme .bottom-nav button.active{background:linear-gradient(150deg,#bd6845,#974b35)}}
